@@ -253,7 +253,7 @@ private fun ReaderCard(
             ) {
                 ModelFamily.entries.forEach { family ->
                     ChoiceChip(
-                        label = family.label,
+                        label = tr(family.label, family.labelFa),
                         selected = options.family == family,
                         onClick = { vm.updateOptions { it.copy(family = family) } },
                     )
@@ -324,7 +324,7 @@ private fun ReaderCard(
                         onClick = { vm.installFamily(options.family) },
                         shape = CircleShape,
                     ) {
-                        Text(tr("Install ${options.family.label}", "نصب ${options.family.label}"))
+                        Text(tr("Install ${options.family.label}", "نصب ${options.family.labelFa}"))
                     }
                     TextButton(onClick = onLoadFromStorage) {
                         Icon(

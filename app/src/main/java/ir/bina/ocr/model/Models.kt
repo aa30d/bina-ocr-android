@@ -91,14 +91,16 @@ enum class RoleChoice(val label: String, val labelFa: String) {
  * CTC reader, so it copes with mixed layouts and tables that defeat a plain
  * projection profile.
  */
-enum class ModelFamily(val label: String, val blurb: String, val blurbFa: String) {
+enum class ModelFamily(val label: String, val labelFa: String, val blurb: String, val blurbFa: String) {
     RIZEH(
         label = "Rizeh",
+        labelFa = "ریزه",
         blurb = "Five LiteRT line readers. Fast and light, best on clean pages.",
         blurbFa = "پنج خوانشگر خط LiteRT. سریع و سبک، مناسب صفحه‌های تمیز.",
     ),
     MICROSCOPY(
         label = "Microscopy",
+        labelFa = "میکروسکوپی",
         blurb = "ONNX detector + reader. Slower, but handles mixed layouts and tables.",
         blurbFa = "آشکارساز و خوانشگر ONNX. کندتر، اما از چیدمان‌های ترکیبی و جدول‌ها بهتر می‌خواند.",
     ),

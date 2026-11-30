@@ -294,7 +294,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (models.isInstalled(asset)) continue
                     if (!downloadAssetLocked(asset)) return@withLock
                 }
-                message = t("${family.label} is ready", "${family.label} آماده است")
+                message = t("${family.label} is ready", "${family.labelFa} آماده است")
             }
         }
     }
