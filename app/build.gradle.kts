@@ -80,6 +80,10 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+        // LiteRT 2.4.1 ships a Kotlin API module built with a newer compiler than
+        // ours. This app only uses its Java Interpreter API, so the metadata gate
+        // would reject the jar without any benefit.
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
     }
 }
 
