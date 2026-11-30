@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateX="20.5"
+        android:translateY="20.5">
+        <!-- Page -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M20,6 L68,6 L88,26 L88,90 Q88,96 82,96 L20,96 Q14,96 14,90 L14,12 Q14,6 20,6 Z" />
+        <!-- Folded corner -->
+        <path
+            android:fillColor="#FFD9D2FF"
+            android:pathData="M68,6 L88,26 L70,26 Q68,26 68,24 Z" />
+        <!-- Text lines -->
+        <path
+            android:fillColor="#FF4F3BD6"
+            android:pathData="M26,38 L74,38 Q77,38 77,41 Q77,44 74,44 L26,44 Q23,44 23,41 Q23,38 26,38 Z" />
+        <path
+            android:fillColor="#FF4F3BD6"
+            android:pathData="M26,52 L64,52 Q67,52 67,55 Q67,58 64,58 L26,58 Q23,58 23,55 Q23,52 26,52 Z" />
+        <path
+            android:fillColor="#FF7F6BFF"
+            android:pathData="M26,66 L54,66 Q57,66 57,69 Q57,72 54,72 L26,72 Q23,72 23,69 Q23,66 26,66 Z" />
+    </group>
+    <!-- Scan corners -->
+    <path
+        android:fillColor="#FFB9AEFF"
+        android:pathData="M24,20 L24,34 Q24,37 27,37 L33,37 Q36,37 36,34 L36,32 L33,32 L33,33 L27,33 L27,20 Z" />
+    <path
+        android:fillColor="#FFB9AEFF"
+        android:pathData="M84,20 L84,34 Q84,37 81,37 L75,37 Q72,37 72,34 L72,32 L75,32 L75,33 L81,33 L81,20 Z" />
+</vector>
