@@ -57,7 +57,22 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --stacktrace 2>&1 | tee gradle.log
+
+      - name: Report Gradle failure
+        if: failure()
+        run: bash .github/scripts/report-gradle-failure.sh gradle.log
+
+      - name: Upload Gradle log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gradle-log-unit-tests
+          path: gradle.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload test report
         if: always()
@@ -130,7 +145,22 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Assemble debug and release
-        run: ./gradlew :app:assembleDebug :app:assembleRelease --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug :app:assembleRelease --stacktrace 2>&1 | tee gradle.log
+
+      - name: Report Gradle failure
+        if: failure()
+        run: bash .github/scripts/report-gradle-failure.sh gradle.log
+
+      - name: Upload Gradle log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gradle-log-build
+          path: gradle.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Show what was built
         run: |
