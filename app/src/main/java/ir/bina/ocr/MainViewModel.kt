@@ -95,12 +95,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ------------------------------------------------------------------ language
 
-    fun setLanguage(value: AppLanguage) {
+    fun applyLanguage(value: AppLanguage) {
         language = value
         appearanceStore.setLanguage(value)
     }
 
-    fun setDynamicColors(enabled: Boolean) {
+    fun applyDynamicColors(enabled: Boolean) {
         dynamicColors = enabled
         appearanceStore.setDynamicColors(enabled)
     }

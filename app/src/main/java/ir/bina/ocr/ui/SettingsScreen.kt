@@ -139,7 +139,7 @@ fun SettingsScreen(vm: MainViewModel) {
                                     AppLanguage.PERSIAN -> "فارسی"
                                 },
                                 selected = vm.language == language,
-                                onClick = { vm.setLanguage(language) },
+                                onClick = { vm.applyLanguage(language) },
                             )
                         }
                     }
@@ -163,7 +163,7 @@ fun SettingsScreen(vm: MainViewModel) {
                         Switch(
                             checked = vm.dynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
                             enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                            onCheckedChange = { enabled -> vm.setDynamicColors(enabled) },
+                            onCheckedChange = { enabled -> vm.applyDynamicColors(enabled) },
                         )
                     }
                 }
