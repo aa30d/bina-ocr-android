@@ -14,49 +14,61 @@ enum class Screen { Home, Processing, Editor, Settings }
 enum class ReaderRole(
     val key: String,
     val title: String,
+    val titleFa: String,
     val blurb: String,
+    val blurbFa: String,
     val sha256: String,
 ) {
     BODY(
         key = "body",
         title = "Body / general",
+        titleFa = "متن عمومی",
         blurb = "Handwriting, mixed pages, newspapers. The all-round default.",
+        blurbFa = "دست‌نویس، صفحه‌های ترکیبی و روزنامه. گزینه پیش‌فرض.",
         sha256 = "1228832b077ff44b4b79dbac09ef6ca40ae4caf53e0dde13e61d49be5ba19824",
     ),
     PRINTED(
         key = "printed",
         title = "Printed text",
+        titleFa = "متن چاپی",
         blurb = "Clean printed pages and PDF renders.",
+        blurbFa = "صفحه‌های چاپی تمیز و خروجی پی‌دی‌اف.",
         sha256 = "89275286e73e2f2bd299caf0a9d4323c8ec00a4cb6817ad1ff132dc9219456f9",
     ),
     SHORT_LABELS(
         key = "short_labels",
         title = "Short labels & forms",
+        titleFa = "برچسب‌های کوتاه",
         blurb = "Form fields, captions, single-word labels.",
+        blurbFa = "فیلدهای فرم، زیرنویس‌ها و برچسب‌های تک‌واژه‌ای.",
         sha256 = "3e946ddfd8108019e56bee58462073b9f8daa038ad5cc6bda569bef95477639f",
     ),
     NUMERIC_MATH(
         key = "numeric_math",
         title = "Numeric & math",
+        titleFa = "عددی و ریاضی",
         blurb = "Tables of numbers, equations, financial columns.",
+        blurbFa = "جدول‌های عددی، معادله‌ها و ستون‌های مالی.",
         sha256 = "e0908804c688599e5c42144cf83ba436e8a5fd33e2531b8f3946fc596b8fce17",
     ),
     DEGRADED(
         key = "degraded",
         title = "Degraded scans",
+        titleFa = "اسکن کم‌کیفیت",
         blurb = "Faded photocopies, faxes, low-contrast captures.",
+        blurbFa = "فتوکپی‌های محو، فکس و تصویرهای کم‌کنتراست.",
         sha256 = "8201f9eb76f82ec573b7109bf19a3b02718b11d89891adb76c4dd09cff4fa0bb",
     ),
 }
 
 /** Reader selection exposed in the UI. */
-enum class RoleChoice(val label: String) {
-    AUTO("Auto"),
-    BODY("Body"),
-    PRINTED("Printed"),
-    SHORT_LABELS("Short labels"),
-    NUMERIC_MATH("Numeric"),
-    DEGRADED("Degraded"),
+enum class RoleChoice(val label: String, val labelFa: String) {
+    AUTO("Auto", "خودکار"),
+    BODY("Body", "متن"),
+    PRINTED("Printed", "چاپی"),
+    SHORT_LABELS("Short labels", "برچسب"),
+    NUMERIC_MATH("Numeric", "عددی"),
+    DEGRADED("Degraded", "کم‌کیفیت"),
     ;
 
     fun resolve(item: PageItem): ReaderRole = when (this) {
@@ -69,16 +81,52 @@ enum class RoleChoice(val label: String) {
     }
 }
 
-enum class ThresholdMode(val label: String) {
-    SAUVOLA("Local"),
-    OTSU("Global"),
+/**
+ * Which Bina 0.4 release reads the pages.
+ *
+ * Rizeh is a line reader only: this app finds the lines itself and sends each
+ * crop to one of five specialised LiteRT readers.
+ *
+ * Microscopy is a whole-page OCR on ONNX Runtime: two line detectors plus one
+ * CTC reader, so it copes with mixed layouts and tables that defeat a plain
+ * projection profile.
+ */
+enum class ModelFamily(val label: String, val blurb: String, val blurbFa: String) {
+    RIZEH(
+        label = "Rizeh",
+        blurb = "Five LiteRT line readers. Fast and light, best on clean pages.",
+        blurbFa = "پنج خوانشگر خط LiteRT. سریع و سبک، مناسب صفحه‌های تمیز.",
+    ),
+    MICROSCOPY(
+        label = "Microscopy",
+        blurb = "ONNX detector + reader. Slower, but handles mixed layouts and tables.",
+        blurbFa = "آشکارساز و خوانشگر ONNX. کندتر، اما از چیدمان‌های ترکیبی و جدول‌ها بهتر می‌خواند.",
+    ),
+}
+
+/** Which detector branch Microscopy uses. */
+enum class DetectorChoice(val label: String, val labelFa: String) {
+    AUTO("Auto", "خودکار"),
+    MAIN("Handwriting", "دست‌نویس"),
+    PRINT("Printed", "چاپی"),
+}
+
+/** Microscopy ships a full-precision reader and an int8 one. */
+enum class ReaderPrecision(val label: String, val labelFa: String) {
+    FP32("Full precision", "کامل"),
+    INT8("int8", "int8"),
+}
+
+enum class ThresholdMode(val label: String, val labelFa: String) {
+    SAUVOLA("Local", "محلی"),
+    OTSU("Global", "سراسری"),
 }
 
 /** Page-size presets for preprocessing. */
-enum class PageScale(val label: String, val maxSide: Int) {
-    FAST("Fast", 2000),
-    BALANCED("Balanced", 2600),
-    DETAIL("Detailed", 3200),
+enum class PageScale(val label: String, val labelFa: String, val maxSide: Int) {
+    FAST("Fast", "سریع", 2000),
+    BALANCED("Balanced", "متعادل", 2600),
+    DETAIL("Detailed", "دقیق", 3200),
     ;
 
     companion object {
@@ -93,7 +141,10 @@ const val TOTAL_TOKEN: String = "\$TOTAL"
 const val FILE_TOKEN: String = "\$FILE"
 
 data class OcrOptions(
+    val family: ModelFamily = ModelFamily.RIZEH,
     val role: RoleChoice = RoleChoice.AUTO,
+    val detector: DetectorChoice = DetectorChoice.AUTO,
+    val precision: ReaderPrecision = ReaderPrecision.FP32,
     val autoDeskew: Boolean = true,
     val threshold: ThresholdMode = ThresholdMode.SAUVOLA,
     val threads: Int = 2,

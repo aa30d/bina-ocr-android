@@ -55,6 +55,13 @@ import ir.bina.ocr.util.wordCount
 @Composable
 fun EditorScreen(vm: MainViewModel) {
     val context = LocalContext.current
+    val msgSavedText = tr("Saved as plain text", "به‌صورت متن ساده ذخیره شد")
+    val msgSavedMarkdown = tr("Saved as Markdown", "به‌صورت Markdown ذخیره شد")
+    val msgWriteFailed = tr("Could not write the file", "نوشتن فایل ممکن نشد")
+    val msgCopied = tr("Copied to clipboard", "در حافظه کپی شد")
+    val msgPageCopied = tr("Page text copied", "متن صفحه کپی شد")
+    val msgShareFailed = tr("Could not share the file", "اشتراک‌گذاری فایل ممکن نشد")
+    val shareSubject = tr("Bina OCR text", "متن بینا OCR")
     var tab by rememberSaveable { mutableStateOf(0) }
     var showSaveSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
@@ -63,22 +70,28 @@ fun EditorScreen(vm: MainViewModel) {
     val txtSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) {
             val ok = TextExport.writeToUri(context, uri, vm.documentText)
-            vm.report(if (ok) "Saved as plain text" else "Could not write the file")
+            vm.report(if (ok) msgSavedText else msgWriteFailed)
         }
     }
     val mdSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         if (uri != null) {
             val ok = TextExport.writeToUri(context, uri, vm.documentText)
-            vm.report(if (ok) "Saved as Markdown" else "Could not write the file")
+            vm.report(if (ok) msgSavedMarkdown else msgWriteFailed)
         }
     }
 
     val text = vm.documentText
     val pageCount = vm.results.size
+    val chars = formatCount(text.length)
+    val words = formatCount(wordCount(text))
+    val pages = formatCount(pageCount)
+    val charsLabel = tr("$chars characters", "$chars نویسه")
+    val wordsLabel = tr("$words words", "$words واژه")
+    val pagesLabel = tr("$pages pages", "$pages صفحه")
     val subtitle = buildString {
-        append(formatCount(text.length)).append(" characters")
-        append(" · ").append(formatCount(wordCount(text))).append(" words")
-        if (pageCount > 0) append(" · $pageCount pages")
+        append(charsLabel)
+        append(" · ").append(wordsLabel)
+        if (pageCount > 0) append(" · ").append(pagesLabel)
     }
 
     Column(
@@ -88,21 +101,21 @@ fun EditorScreen(vm: MainViewModel) {
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         ScreenHeader(
-            title = "Result",
+            title = tr("Result", "نتیجه"),
             subtitle = subtitle,
             onBack = { vm.back() },
             actions = {
                 IconButton(onClick = {
                     TextExport.copyToClipboard(context, vm.documentText)
-                    vm.report("Copied to clipboard")
+                    vm.report(msgCopied)
                 }) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = tr("Copy", "کپی"))
                 }
                 IconButton(onClick = { showSaveSheet = true }) {
-                    Icon(Icons.Rounded.Save, contentDescription = "Save")
+                    Icon(Icons.Rounded.Save, contentDescription = tr("Save", "ذخیره"))
                 }
                 IconButton(onClick = { showShareSheet = true }) {
-                    Icon(Icons.Rounded.Share, contentDescription = "Share")
+                    Icon(Icons.Rounded.Share, contentDescription = tr("Share", "اشتراک"))
                 }
             },
         )
@@ -113,9 +126,9 @@ fun EditorScreen(vm: MainViewModel) {
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ChoiceChip(label = "Document", selected = tab == 0, onClick = { tab = 0 })
+            ChoiceChip(label = tr("Document", "سند"), selected = tab == 0, onClick = { tab = 0 })
             if (pageCount > 0) {
-                ChoiceChip(label = "Pages", selected = tab == 1, onClick = { tab = 1 })
+                ChoiceChip(label = tr("Pages", "صفحه‌ها"), selected = tab == 1, onClick = { tab = 1 })
             }
         }
 
@@ -134,7 +147,12 @@ fun EditorScreen(vm: MainViewModel) {
                         .weight(1f)
                         .padding(vertical = 8.dp),
                     placeholder = {
-                        Text("Recognised text appears here. Fix typos, then save or share.")
+                        Text(
+                            tr(
+                                "Recognised text appears here. Fix typos, then save or share.",
+                                "متن شناسایی‌شده اینجا می‌آید. اشتباهات را درست کنید، سپس ذخیره یا به اشتراک بگذارید.",
+                            ),
+                        )
                     },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.25f),
                     shape = MaterialTheme.shapes.large,
@@ -159,7 +177,7 @@ fun EditorScreen(vm: MainViewModel) {
                     ) {
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Save")
+                        Text(tr("Save", "ذخیره"))
                     }
                     Button(
                         onClick = { showShareSheet = true },
@@ -170,14 +188,14 @@ fun EditorScreen(vm: MainViewModel) {
                     ) {
                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Share")
+                        Text(tr("Share", "اشتراک"))
                     }
                     if (pageCount > 0) {
                         IconButton(
                             onClick = { showRebuild = true },
                             modifier = Modifier.size(54.dp),
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Apply page separator again")
+                            Icon(Icons.Rounded.Refresh, contentDescription = tr("Apply page separator again", "دوباره اعمال جداکننده صفحه"))
                         }
                     }
                 }
@@ -196,7 +214,7 @@ fun EditorScreen(vm: MainViewModel) {
                         result = result,
                         onCopy = {
                             TextExport.copyToClipboard(context, result.text)
-                            vm.report("Page text copied")
+                            vm.report(msgPageCopied)
                         },
                     )
                 }
@@ -208,7 +226,12 @@ fun EditorScreen(vm: MainViewModel) {
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         TextButton(onClick = { showRebuild = true }) {
-                            Text("Rebuild document with the current separator")
+                            Text(
+                                tr(
+                                    "Rebuild document with the current separator",
+                                    "بازسازی سند با جداکننده فعلی",
+                                ),
+                            )
                         }
                     }
                 }
@@ -219,19 +242,26 @@ fun EditorScreen(vm: MainViewModel) {
     if (showSaveSheet) {
         AlertDialog(
             onDismissRequest = { showSaveSheet = false },
-            title = { Text("Save document") },
-            text = { Text("Pick a format. The file is written wherever you choose, so it stays yours.") },
+            title = { Text(tr("Save document", "ذخیره سند")) },
+            text = {
+                Text(
+                    tr(
+                        "Pick a format. The file is written wherever you choose, so it stays yours.",
+                        "یک قالب انتخاب کنید. فایل هر جا که بخواهید نوشته می‌شود.",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showSaveSheet = false
                     txtSaver.launch(suggestedFileName("txt"))
-                }) { Text("Plain text (.txt)") }
+                }) { Text(tr("Plain text (.txt)", "متن ساده (.txt)")) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showSaveSheet = false
                     mdSaver.launch(suggestedFileName("md"))
-                }) { Text("Markdown (.md)") }
+                }) { Text(tr("Markdown (.md)", "Markdown (.md)")) }
             },
         )
     }
@@ -239,13 +269,20 @@ fun EditorScreen(vm: MainViewModel) {
     if (showShareSheet) {
         AlertDialog(
             onDismissRequest = { showShareSheet = false },
-            title = { Text("Share document") },
-            text = { Text("Send the text itself, or a .txt attachment.") },
+            title = { Text(tr("Share document", "اشتراک سند")) },
+            text = {
+                Text(
+                    tr(
+                        "Send the text itself, or a .txt attachment.",
+                        "خود متن را بفرستید، یا یک پیوست .txt.",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showShareSheet = false
-                    TextExport.shareText(context, vm.documentText, "Bina OCR text")
-                }) { Text("Share text") }
+                    TextExport.shareText(context, vm.documentText, shareSubject)
+                }) { Text(tr("Share text", "اشتراک متن")) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -254,10 +291,10 @@ fun EditorScreen(vm: MainViewModel) {
                         context = context,
                         text = vm.documentText,
                         fileName = suggestedFileName("txt"),
-                        subject = "Bina OCR text",
+                        subject = shareSubject,
                     )
-                    if (!ok) vm.report("Could not share the file")
-                }) { Text("Share .txt file") }
+                    if (!ok) vm.report(msgShareFailed)
+                }) { Text(tr("Share .txt file", "اشتراک فایل .txt")) }
             },
         )
     }
@@ -265,16 +302,23 @@ fun EditorScreen(vm: MainViewModel) {
     if (showRebuild) {
         AlertDialog(
             onDismissRequest = { showRebuild = false },
-            title = { Text("Rebuild the document?") },
-            text = { Text("This replaces your current text with the page results and the separator template from Settings. Manual edits are lost.") },
+            title = { Text(tr("Rebuild the document?", "سند بازسازی شود؟")) },
+            text = {
+                Text(
+                    tr(
+                        "This replaces your current text with the page results and the separator template from Settings. Manual edits are lost.",
+                        "متن فعلی با نتایج صفحه‌ها و الگوی جداکننده جایگزین می‌شود. ویرایش‌های دستی از دست می‌روند.",
+                    ),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showRebuild = false
                     vm.rebuildDocument()
-                }) { Text("Rebuild") }
+                }) { Text(tr("Rebuild", "بازسازی")) }
             },
             dismissButton = {
-                TextButton(onClick = { showRebuild = false }) { Text("Keep my edits") }
+                TextButton(onClick = { showRebuild = false }) { Text(tr("Keep my edits", "ویرایش‌هایم بماند")) }
             },
         )
     }
@@ -297,14 +341,17 @@ private fun PageResultCard(result: PageResult, onCopy: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onCopy) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy page text")
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = tr("Copy page text", "کپی متن صفحه"))
                 }
             }
             Text(
                 text = if (result.error != null) {
-                    "Failed: ${result.error}"
+                    tr("Failed: ${result.error}", "ناموفق: ${result.error}")
                 } else {
-                    "${result.lineCount} lines · ${formatPercent(result.confidence)} mean confidence · ${formatDuration(result.millis)}"
+                    val lines = formatCount(result.lineCount)
+                    val conf = formatPercent(result.confidence)
+                    val took = formatDuration(result.millis)
+                    tr("$lines lines · $conf mean confidence · $took", "$lines خط · اطمینان میانگین $conf · $took")
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (result.error != null) {

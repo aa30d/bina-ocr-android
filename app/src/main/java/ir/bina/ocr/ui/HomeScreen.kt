@@ -5,6 +5,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -61,11 +64,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.bina.ocr.MainViewModel
+import ir.bina.ocr.data.ModelAsset
 import ir.bina.ocr.model.ArtifactState
 import ir.bina.ocr.model.ArtifactStateKind
+import ir.bina.ocr.model.DetectorChoice
+import ir.bina.ocr.model.ModelFamily
 import ir.bina.ocr.model.PageItem
-import ir.bina.ocr.model.ReaderRole
+import ir.bina.ocr.model.ReaderPrecision
+import ir.bina.ocr.model.RoleChoice
 import ir.bina.ocr.model.Screen
+import ir.bina.ocr.util.formatBytes
 
 @Composable
 fun HomeScreen(vm: MainViewModel) {
@@ -78,10 +86,18 @@ fun HomeScreen(vm: MainViewModel) {
         contract = ActivityResultContracts.OpenMultipleDocuments(),
         onResult = { uris -> if (uris.isNotEmpty()) vm.addPdfs(uris) },
     )
+    val modelPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        onResult = { uris -> if (uris.isNotEmpty()) vm.loadModelsFromStorage(uris) },
+    )
 
-    val vocabReady = artifacts[MainViewModel.VOCAB_KEY]?.kind == ArtifactStateKind.INSTALLED
-    val anyReaderReady = ReaderRole.entries.any { artifacts[it.key]?.kind == ArtifactStateKind.INSTALLED }
-    val setupReady = vocabReady && anyReaderReady
+    val stateOf: (ModelAsset) -> ArtifactState = { asset ->
+        artifacts[asset.key] ?: ArtifactState(ArtifactStateKind.ABSENT, 0L, asset.bytes)
+    }
+
+    val required = vm.requiredAssets()
+    val missing = required.filter { stateOf(it).kind != ArtifactStateKind.INSTALLED }
+    val anyDownloading = artifacts.values.any { it.kind == ArtifactStateKind.DOWNLOADING }
     val gridState = rememberLazyGridState()
 
     Column(
@@ -100,14 +116,14 @@ fun HomeScreen(vm: MainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (!setupReady) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    SetupCard(
-                        artifacts = artifacts,
-                        onInstall = { vm.downloadDefaultSetup() },
-                        onChooseReaders = { vm.navigate(Screen.Settings) },
-                    )
-                }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                ReaderCard(
+                    vm = vm,
+                    artifacts = artifacts,
+                    missing = missing,
+                    downloading = anyDownloading,
+                    onLoadFromStorage = { modelPicker.launch(arrayOf("*/*")) },
+                )
             }
 
             if (vm.draftAvailable) {
@@ -149,7 +165,7 @@ fun HomeScreen(vm: MainViewModel) {
 
         HomeActions(
             pageCount = vm.pages.size,
-            ready = setupReady,
+            ready = missing.isEmpty(),
             adding = vm.addingPages,
             onImages = { launchImages(imagePicker) },
             onPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
@@ -187,31 +203,32 @@ private fun HomeHeader(onSettings: () -> Unit) {
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = "Bina OCR", style = MaterialTheme.typography.headlineMedium)
+            Text(text = tr("Bina OCR", "بینا OCR"), style = MaterialTheme.typography.headlineMedium)
             Text(
-                text = "Rizeh 0.4 · INT4 · fully on device",
+                text = tr("On-device Persian OCR", "تشخیص متن فارسی روی دستگاه"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         IconButton(onClick = onSettings) {
-            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+            Icon(Icons.Rounded.Settings, contentDescription = tr("Settings", "تنظیمات"))
         }
     }
 }
 
+/**
+ * Reader selection lives on the first screen: family, then the reader variant for
+ * that family, with the install state of exactly the files that run needs.
+ */
 @Composable
-private fun SetupCard(
+private fun ReaderCard(
+    vm: MainViewModel,
     artifacts: Map<String, ArtifactState>,
-    onInstall: () -> Unit,
-    onChooseReaders: () -> Unit,
+    missing: List<ModelAsset>,
+    downloading: Boolean,
+    onLoadFromStorage: () -> Unit,
 ) {
-    val vocab = artifacts[MainViewModel.VOCAB_KEY]
-    val body = artifacts[ReaderRole.BODY.key]
-    val downloading = vocab?.kind == ArtifactStateKind.DOWNLOADING || body?.kind == ArtifactStateKind.DOWNLOADING
-    val progressValues = listOfNotNull(vocab?.progress, body?.progress)
-    val progress = if (downloading && progressValues.isNotEmpty()) progressValues.sum() / progressValues.size else null
-
+    val options = vm.options
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -219,41 +236,136 @@ private fun SetupCard(
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Text(
-                text = if (downloading) "Preparing the reader" else "Set up the reader",
+                text = tr("Reader", "خوانشگر"),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = "Download the INT4 reader and vocabulary once (about 21 MB). " +
-                    "Recognition then runs entirely on this phone, offline.",
+                text = tr(options.family.blurb, options.family.blurbFa),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
-            if (downloading) {
-                Spacer(Modifier.height(14.dp))
-                ThinProgress(progress)
-                if (progress != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "${(progress * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ModelFamily.entries.forEach { family ->
+                    ChoiceChip(
+                        label = family.label,
+                        selected = options.family == family,
+                        onClick = { vm.updateOptions { it.copy(family = family) } },
                     )
                 }
-            } else {
-                Spacer(Modifier.height(14.dp))
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (options.family == ModelFamily.RIZEH) {
+                    RoleChoice.entries.forEach { role ->
+                        ChoiceChip(
+                            label = tr(role.label, role.labelFa),
+                            selected = options.role == role,
+                            onClick = { vm.updateOptions { it.copy(role = role) } },
+                        )
+                    }
+                } else {
+                    ReaderPrecision.entries.forEach { precision ->
+                        ChoiceChip(
+                            label = tr(precision.label, precision.labelFa),
+                            selected = options.precision == precision,
+                            onClick = { vm.updateOptions { it.copy(precision = precision) } },
+                        )
+                    }
+                    DetectorChoice.entries.forEach { detector ->
+                        ChoiceChip(
+                            label = tr(detector.label, detector.labelFa),
+                            selected = options.detector == detector,
+                            onClick = { vm.updateOptions { it.copy(detector = detector) } },
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            val ready = missing.isEmpty()
+            val missingBytes = missing.sumOf { it.bytes }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Dot(
+                    color = when {
+                        downloading -> MaterialTheme.colorScheme.tertiary
+                        ready -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.error
+                    },
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = when {
+                        downloading -> tr("Preparing the reader…", "در حال آماده‌سازی خوانشگر…")
+                        ready -> tr("Ready · ${requiredSize(artifacts, vm)}", "آماده · ${requiredSize(artifacts, vm)}")
+                        else -> tr(
+                            "${missing.size} file(s) missing · ${formatBytes(missingBytes)}",
+                            "${missing.size} فایل کم است · ${formatBytes(missingBytes)}",
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+
+            if (!ready && !downloading) {
+                Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onInstall, shape = CircleShape) {
-                        Text("Install reader")
+                    Button(
+                        onClick = { vm.installFamily(options.family) },
+                        shape = CircleShape,
+                    ) {
+                        Text(tr("Install ${options.family.label}", "نصب ${options.family.label}"))
                     }
-                    TextButton(onClick = onChooseReaders) {
-                        Text("Choose readers", color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    TextButton(onClick = onLoadFromStorage) {
+                        Icon(
+                            Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = tr("From storage", "از حافظه"),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
                     }
+                }
+            } else {
+                Spacer(Modifier.height(10.dp))
+                TextButton(onClick = onLoadFromStorage) {
+                    Icon(
+                        Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = tr("Load a model from storage", "بارگذاری مدل از حافظه"),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                 }
             }
         }
     }
+}
+
+private fun requiredSize(artifacts: Map<String, ArtifactState>, vm: MainViewModel): String {
+    val bytes = vm.requiredAssets().sumOf { asset ->
+        val state = artifacts[asset.key]
+        if (state?.kind == ArtifactStateKind.INSTALLED) state.totalBytes else 0L
+    }
+    return formatBytes(bytes)
 }
 
 @Composable
@@ -275,21 +387,21 @@ private fun DraftCard(onOpen: () -> Unit, onDiscard: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Last result",
+                    text = tr("Last result", "آخرین نتیجه"),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
                 Text(
-                    text = "Continue where you left off",
+                    text = tr("Continue where you left off", "از همان‌جا ادامه دهید"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
             TextButton(onClick = onDiscard) {
-                Text("Discard", color = MaterialTheme.colorScheme.onTertiaryContainer)
+                Text(tr("Discard", "حذف"), color = MaterialTheme.colorScheme.onTertiaryContainer)
             }
             Button(onClick = onOpen, shape = CircleShape) {
-                Text("Open")
+                Text(tr("Open", "باز کردن"))
             }
         }
     }
@@ -307,14 +419,18 @@ private fun EmptyPages(onImages: () -> Unit, onPdf: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "Start a document",
+                text = tr("Start a document", "یک سند را شروع کنید"),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Pick several images at once, or add a PDF and every page is rendered and read in order. " +
-                    "Edit the text afterwards, then save or share it.",
+                text = tr(
+                    "Pick several images at once, or add a PDF and every page is rendered and read in order. " +
+                        "Edit the text afterwards, then save or share it.",
+                    "چند تصویر را هم‌زمان انتخاب کنید، یا فایل پی‌دی‌اف بیفزایید تا همه صفحه‌ها به ترتیب خوانده شوند. " +
+                        "سپس متن را ویرایش کنید و ذخیره یا به اشتراک بگذارید.",
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth(),
@@ -324,12 +440,12 @@ private fun EmptyPages(onImages: () -> Unit, onPdf: () -> Unit) {
                 Button(onClick = onImages, shape = CircleShape) {
                     Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Images")
+                    Text(tr("Images", "تصاویر"))
                 }
                 OutlinedButton(onClick = onPdf, shape = CircleShape) {
                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("PDF")
+                    Text(tr("PDF", "پی‌دی‌اف"))
                 }
             }
         }
@@ -386,7 +502,11 @@ private fun PageTile(
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Remove page", modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = tr("Remove page", "حذف صفحه"),
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
 
                 Row(
@@ -404,7 +524,11 @@ private fun PageTile(
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     ) {
-                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(14.dp))
+                        Icon(
+                            Icons.Rounded.ArrowUpward,
+                            contentDescription = tr("Move up", "جابه‌جایی به بالا"),
+                            modifier = Modifier.size(14.dp),
+                        )
                     }
                     FilledIconButton(
                         onClick = onMoveDown,
@@ -415,7 +539,11 @@ private fun PageTile(
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     ) {
-                        Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(14.dp))
+                        Icon(
+                            Icons.Rounded.ArrowDownward,
+                            contentDescription = tr("Move down", "جابه‌جایی به پایین"),
+                            modifier = Modifier.size(14.dp),
+                        )
                     }
                 }
             }
@@ -461,11 +589,11 @@ private fun AddTile(onClick: () -> Unit) {
                 onClick = onClick,
                 modifier = Modifier.size(44.dp),
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add pages")
+                Icon(Icons.Rounded.Add, contentDescription = tr("Add pages", "افزودن صفحه"))
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Add pages",
+                text = tr("Add pages", "افزودن صفحه"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -500,7 +628,7 @@ private fun HomeActions(
                 ) {
                     Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Images")
+                    Text(tr("Images", "تصاویر"))
                 }
                 OutlinedButton(
                     onClick = onPdf,
@@ -512,14 +640,14 @@ private fun HomeActions(
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("PDF")
+                    Text(tr("PDF", "پی‌دی‌اف"))
                 }
                 if (pageCount > 0) {
                     IconButton(
                         onClick = onClear,
                         modifier = Modifier.size(52.dp),
                     ) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Clear pages")
+                        Icon(Icons.Rounded.Delete, contentDescription = tr("Clear pages", "پاک کردن صفحه‌ها"))
                     }
                 }
             }
@@ -536,10 +664,10 @@ private fun HomeActions(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = when {
-                        pageCount == 0 -> "Add pages to begin"
-                        !ready -> "Install the reader first"
-                        pageCount == 1 -> "Read 1 page"
-                        else -> "Read $pageCount pages"
+                        pageCount == 0 -> tr("Add pages to begin", "برای شروع صفحه اضافه کنید")
+                        !ready -> tr("Install the reader first", "ابتدا خوانشگر را نصب کنید")
+                        pageCount == 1 -> tr("Read 1 page", "خواندن ۱ صفحه")
+                        else -> tr("Read $pageCount pages", "خواندن $pageCount صفحه")
                     },
                 )
             }
@@ -548,7 +676,7 @@ private fun HomeActions(
                 ThinProgress(null)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Reading page thumbnails…",
+                    text = tr("Reading page thumbnails…", "در حال ساخت پیش‌نمایش صفحه‌ها…"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

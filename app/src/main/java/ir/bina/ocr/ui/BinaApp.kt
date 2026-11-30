@@ -14,12 +14,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import ir.bina.ocr.MainViewModel
 import ir.bina.ocr.model.Screen
 
 @Composable
-fun BinaApp(vm: MainViewModel = viewModel()) {
+fun BinaApp(vm: MainViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     val message = vm.message
 

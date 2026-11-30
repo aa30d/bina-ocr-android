@@ -1,8 +1,11 @@
 package ir.bina.ocr.data
 
 import android.content.Context
+import ir.bina.ocr.model.DetectorChoice
+import ir.bina.ocr.model.ModelFamily
 import ir.bina.ocr.model.OcrOptions
 import ir.bina.ocr.model.PageScale
+import ir.bina.ocr.model.ReaderPrecision
 import ir.bina.ocr.model.RoleChoice
 import ir.bina.ocr.model.ThresholdMode
 import java.io.File
@@ -17,6 +20,15 @@ class SettingsStore(context: Context) {
     fun load(): OcrOptions {
         val defaults = OcrOptions()
         return OcrOptions(
+            family = prefs.getString(KEY_FAMILY, null)
+                ?.let { runCatching { ModelFamily.valueOf(it) }.getOrNull() }
+                ?: defaults.family,
+            detector = prefs.getString(KEY_DETECTOR, null)
+                ?.let { runCatching { DetectorChoice.valueOf(it) }.getOrNull() }
+                ?: defaults.detector,
+            precision = prefs.getString(KEY_PRECISION, null)
+                ?.let { runCatching { ReaderPrecision.valueOf(it) }.getOrNull() }
+                ?: defaults.precision,
             role = prefs.getString(KEY_ROLE, null)
                 ?.let { runCatching { RoleChoice.valueOf(it) }.getOrNull() }
                 ?: defaults.role,
@@ -36,6 +48,9 @@ class SettingsStore(context: Context) {
 
     fun save(options: OcrOptions) {
         prefs.edit()
+            .putString(KEY_FAMILY, options.family.name)
+            .putString(KEY_DETECTOR, options.detector.name)
+            .putString(KEY_PRECISION, options.precision.name)
             .putString(KEY_ROLE, options.role.name)
             .putBoolean(KEY_DESKEW, options.autoDeskew)
             .putString(KEY_THRESHOLD, options.threshold.name)
@@ -63,6 +78,9 @@ class SettingsStore(context: Context) {
     }
 
     private companion object {
+        const val KEY_FAMILY = "family"
+        const val KEY_DETECTOR = "detector"
+        const val KEY_PRECISION = "precision"
         const val KEY_ROLE = "role"
         const val KEY_DESKEW = "deskew"
         const val KEY_THRESHOLD = "threshold"

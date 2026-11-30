@@ -1,5 +1,6 @@
 package ir.bina.ocr.ui
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,50 +52,45 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.bina.ocr.MainViewModel
+import ir.bina.ocr.data.ModelAsset
+import ir.bina.ocr.data.ModelAssets
 import ir.bina.ocr.model.ArtifactState
 import ir.bina.ocr.model.ArtifactStateKind
 import ir.bina.ocr.model.DEFAULT_PAGE_SEPARATOR
 import ir.bina.ocr.model.DocumentBuilder
 import ir.bina.ocr.model.PageResult
 import ir.bina.ocr.model.PageScale
-import ir.bina.ocr.model.ReaderRole
-import ir.bina.ocr.model.RoleChoice
 import ir.bina.ocr.model.ThresholdMode
 import ir.bina.ocr.util.formatBytes
 import kotlin.math.roundToInt
 
-private data class SeparatorPreset(val label: String, val template: String)
+private data class SeparatorPreset(val label: String, val labelFa: String, val template: String)
 
 private val SEPARATOR_PRESETS = listOf(
-    SeparatorPreset("Default", DEFAULT_PAGE_SEPARATOR),
-    SeparatorPreset("Blank line", "\n\n"),
-    SeparatorPreset("Rule", "\n\n---\n\n"),
-    SeparatorPreset("Form feed", "\u000C"),
-    SeparatorPreset("Page label", "\n\nPage \$PAGE of \$TOTAL\n\n"),
+    SeparatorPreset("Default", "پیش‌فرض", DEFAULT_PAGE_SEPARATOR),
+    SeparatorPreset("Blank line", "خط خالی", "\n\n"),
+    SeparatorPreset("Rule", "خط جداکننده", "\n\n---\n\n"),
+    SeparatorPreset("Form feed", "فید فرم", "\u000C"),
+    SeparatorPreset("Page label", "برچسب صفحه", "\n\nPage \$PAGE of \$TOTAL\n\n"),
 )
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
     val artifacts by vm.artifacts.collectAsStateWithLifecycle()
-    var pendingReader by remember { mutableStateOf<ReaderRole?>(null) }
-    var vocabImport by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
 
-    val readerImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val role = pendingReader
-        pendingReader = null
-        if (uri != null && role != null) vm.importReader(role, uri)
-    }
-    val vocabImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val wanted = vocabImport
-        vocabImport = false
-        if (uri != null && wanted) vm.importVocab(uri)
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.loadModelsFromStorage(uris)
     }
 
-    val installedReaders = ReaderRole.entries.count { artifacts[it.key]?.kind == ArtifactStateKind.INSTALLED }
-    val totalBytes = artifacts.values
-        .filter { it.kind == ArtifactStateKind.INSTALLED }
-        .sumOf { it.totalBytes }
+    val stateOf: (ModelAsset) -> ArtifactState = { asset ->
+        artifacts[asset.key] ?: ArtifactState(ArtifactStateKind.ABSENT, 0L, asset.bytes)
+    }
+
+    val installed = ModelAssets.all.count { stateOf(it).kind == ArtifactStateKind.INSTALLED }
+    val installedBytes = ModelAssets.all
+        .filter { stateOf(it).kind == ArtifactStateKind.INSTALLED }
+        .sumOf { it.bytes }
 
     Column(
         modifier = Modifier
@@ -102,12 +99,15 @@ fun SettingsScreen(vm: MainViewModel) {
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         ScreenHeader(
-            title = "Settings",
-            subtitle = "$installedReaders/5 readers · ${formatBytes(totalBytes)} on device",
+            title = tr("Settings", "تنظیمات"),
+            subtitle = tr(
+                "$installed/${ModelAssets.all.size} model files · ${formatBytes(installedBytes)} on device",
+                "$installed از ${ModelAssets.all.size} فایل مدل · ${formatBytes(installedBytes)} روی دستگاه",
+            ),
             onBack = { vm.back() },
             actions = {
                 IconButton(onClick = { showAbout = true }) {
-                    Icon(Icons.Rounded.Info, contentDescription = "About")
+                    Icon(Icons.Rounded.Info, contentDescription = tr("About", "درباره"))
                 }
             },
         )
@@ -119,57 +119,67 @@ fun SettingsScreen(vm: MainViewModel) {
         ) {
             item {
                 SectionCard(
-                    title = "Reader",
-                    supporting = "Which of the five CTC readers is used. Auto picks printed for PDF pages and body for photos.",
+                    title = tr("Appearance", "ظاهر"),
+                    supporting = tr(
+                        "Language and colours of the app itself.",
+                        "زبان و رنگ‌های خود برنامه.",
+                    ),
                 ) {
+                    Text(tr("Language", "زبان"), style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        RoleChoice.entries.forEach { choice ->
+                        AppLanguage.entries.forEach { language ->
                             ChoiceChip(
-                                label = choice.label,
-                                selected = vm.options.role == choice,
-                                onClick = { vm.updateOptions { options -> options.copy(role = choice) } },
+                                label = when (language) {
+                                    AppLanguage.SYSTEM -> tr("System", "سیستم")
+                                    AppLanguage.ENGLISH -> "English"
+                                    AppLanguage.PERSIAN -> "فارسی"
+                                },
+                                selected = vm.language == language,
+                                onClick = { vm.setLanguage(language) },
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    val activeRoles = if (vm.options.role == RoleChoice.AUTO) {
-                        listOf(ReaderRole.BODY, ReaderRole.PRINTED)
-                    } else {
-                        listOf(vm.options.role.resolve(emptyPage()))
-                    }
-                    activeRoles.forEach { role ->
-                        val installed = artifacts[role.key]?.kind == ArtifactStateKind.INSTALLED
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Dot(
-                                color = if (installed) {
-                                    MaterialTheme.colorScheme.tertiary
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                },
-                            )
-                            Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("Material You colours", "رنگ‌های Material You"), style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "${role.title} — ${if (installed) "installed" else "not installed"}",
+                                text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    tr(
+                                        "Follow the wallpaper palette.",
+                                        "هماهنگ با رنگ‌های پس‌زمینه دستگاه.",
+                                    )
+                                } else {
+                                    tr("Needs Android 12 or newer.", "به اندروید ۱۲ یا بالاتر نیاز دارد.")
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Spacer(Modifier.height(4.dp))
+                        Switch(
+                            checked = vm.dynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                            enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                            onCheckedChange = { enabled -> vm.setDynamicColors(enabled) },
+                        )
                     }
                 }
             }
 
             item {
                 SectionCard(
-                    title = "Page separator",
-                    supporting = "Inserted between pages. Tokens: \$PAGE (number of the page that follows), \$TOTAL, \$FILE. Escapes: \\n, \\t, \\f.",
+                    title = tr("Page separator", "جداکننده صفحه"),
+                    supporting = tr(
+                        "Inserted between pages. Tokens: \$PAGE (number of the page that follows), \$TOTAL, \$FILE. Escapes: \\n, \\t, \\f.",
+                        "بین صفحه‌ها درج می‌شود. نشانه‌ها: \$PAGE (شماره صفحه بعد)، \$TOTAL، \$FILE. کدهای فرار: \\n، \\t، \\f.",
+                    ),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Insert between pages",
+                            text = tr("Insert between pages", "درج بین صفحه‌ها"),
                             style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.weight(1f),
                         )
@@ -183,7 +193,7 @@ fun SettingsScreen(vm: MainViewModel) {
                         value = vm.options.separatorTemplate,
                         onValueChange = { value -> vm.updateOptions { it.copy(separatorTemplate = value) } },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Separator template") },
+                        label = { Text(tr("Separator template", "الگوی جداکننده")) },
                         enabled = vm.options.separatorEnabled,
                         maxLines = 3,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -200,7 +210,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     ) {
                         SEPARATOR_PRESETS.forEach { preset ->
                             ChoiceChip(
-                                label = preset.label,
+                                label = tr(preset.label, preset.labelFa),
                                 selected = vm.options.separatorTemplate == preset.template,
                                 onClick = { vm.updateOptions { it.copy(separatorTemplate = preset.template) } },
                             )
@@ -208,27 +218,26 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "Preview",
+                        text = tr("Preview", "پیش‌نمایش"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(6.dp))
-                    val preview = remember(vm.options) {
-                        DocumentBuilder.build(
-                            results = listOf(
-                                PageResult("First page", "First page text", 1, 0f, 0L),
-                                PageResult("Second page", "Second page text", 1, 0f, 0L),
-                            ),
-                            options = vm.options,
-                        )
+                    val previewPages = listOf(
+                        PageResult(tr("First page", "صفحه اول"), "متن صفحه اول", 1, 0f, 0L),
+                        PageResult(tr("Second page", "صفحه دوم"), "متن صفحه دوم", 1, 0f, 0L),
+                    )
+                    val preview = remember(vm.options, previewPages) {
+                        DocumentBuilder.build(results = previewPages, options = vm.options)
                     }
+                    val emptyPreview = tr("(nothing)", "(خالی)")
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = preview.ifBlank { "(nothing)" },
+                            text = preview.ifBlank { emptyPreview },
                             style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                             modifier = Modifier.padding(12.dp),
                             maxLines = 12,
@@ -237,7 +246,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Row {
-                        TextButton(onClick = { vm.resetSeparator() }) { Text("Reset to default") }
+                        TextButton(onClick = { vm.resetSeparator() }) { Text(tr("Reset to default", "بازگشت به پیش‌فرض")) }
                         Spacer(Modifier.weight(1f))
                         Text(
                             text = "default: \$PAGE\\n\\n---\\n\\n",
@@ -250,14 +259,20 @@ fun SettingsScreen(vm: MainViewModel) {
 
             item {
                 SectionCard(
-                    title = "Preprocessing",
-                    supporting = "How pages are cleaned up before line detection.",
+                    title = tr("Preprocessing", "پیش‌پردازش"),
+                    supporting = tr(
+                        "How pages are cleaned up before line detection. Microscopy does its own page detection and only uses the page resolution.",
+                        "چگونگی آماده‌سازی صفحه‌ها پیش از تشخیص خط. Microscopy تشخیص صفحه را خودش انجام می‌دهد و فقط از دقت صفحه استفاده می‌کند.",
+                    ),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Auto-deskew", style = MaterialTheme.typography.bodyLarge)
+                            Text(tr("Auto-deskew", "تراز خودکار کجی"), style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "Estimate the page tilt and rotate it straight. Costs a little time per page.",
+                                tr(
+                                    "Estimate the page tilt and rotate it straight.",
+                                    "کجی صفحه را تخمین بزن و آن را صاف کن.",
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -268,24 +283,28 @@ fun SettingsScreen(vm: MainViewModel) {
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("Threshold", style = MaterialTheme.typography.titleMedium)
+                    Text(tr("Threshold", "آستانه"), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThresholdMode.entries.forEach { mode ->
                             ChoiceChip(
-                                label = if (mode == ThresholdMode.SAUVOLA) "Local (Sauvola)" else "Global (Otsu)",
+                                label = if (mode == ThresholdMode.SAUVOLA) {
+                                    tr("Local (Sauvola)", "محلی (Sauvola)")
+                                } else {
+                                    tr("Global (Otsu)", "سراسری (Otsu)")
+                                },
                                 selected = vm.options.threshold == mode,
                                 onClick = { vm.updateOptions { it.copy(threshold = mode) } },
                             )
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("Page resolution", style = MaterialTheme.typography.titleMedium)
+                    Text(tr("Page resolution", "دقت صفحه"), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PageScale.entries.forEach { scale ->
                             ChoiceChip(
-                                label = "${scale.label} · ${scale.maxSide}px",
+                                label = "${tr(scale.label, scale.labelFa)} · ${scale.maxSide}px",
                                 selected = vm.options.pageScale == scale,
                                 onClick = { vm.updateOptions { it.copy(pageScale = scale) } },
                             )
@@ -293,7 +312,10 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "CPU threads: ${vm.options.threads}",
+                        text = tr(
+                            "CPU threads: ${vm.options.threads}",
+                            "رشته‌های پردازنده: ${vm.options.threads}",
+                        ),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Slider(
@@ -309,59 +331,60 @@ fun SettingsScreen(vm: MainViewModel) {
 
             item {
                 SectionCard(
-                    title = "Readers & vocabulary",
-                    supporting = "Downloaded once from ${ir.bina.ocr.data.ModelStore.REPO_ID} (pinned revision), verified with SHA-256. Nothing is bundled in the APK.",
+                    title = tr("Models", "مدل‌ها"),
+                    supporting = tr(
+                        "Downloaded once from the pinned Hugging Face revisions and verified with SHA-256. Nothing is bundled in the APK.",
+                        "یک‌بار از نسخه‌های مشخص‌شده در Hugging Face دانلود و با SHA-256 بررسی می‌شوند. هیچ مدلی در برنامه همراه نیست.",
+                    ),
                 ) {
                     Button(
                         onClick = { vm.downloadAll() },
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Download all readers (≈ 105 MB)")
+                        Text(tr("Download every model (≈ 160 MB)", "دانلود همه مدل‌ها (حدود ۱۶۰ مگابایت)"))
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { vocabImporter.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
-                            Text("Import vocab.json")
+                        TextButton(onClick = { modelPicker.launch(arrayOf("*/*")) }) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr("Load from storage", "بارگذاری از حافظه"))
                         }
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { vm.refreshModels() }) { Text("Refresh") }
+                        TextButton(onClick = { vm.refreshModels() }) { Text(tr("Refresh", "به‌روزرسانی")) }
                     }
 
-                    ArtifactRow(
-                        title = "vocab.json",
-                        subtitle = "CTC alphabet shared by all readers (${formatBytes(20_007L)})",
-                        state = artifacts[MainViewModel.VOCAB_KEY] ?: ArtifactState(),
-                        onDownload = { vm.downloadVocab() },
-                        onDelete = { vm.deleteVocab() },
-                        onImport = {
-                            vocabImport = true
-                            vocabImporter.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        },
+                    ModelGroup(
+                        title = tr("Vocabulary", "واژگان"),
+                        assets = listOf(ModelAssets.vocab),
+                        vm = vm,
+                        stateOf = stateOf,
                     )
-
-                    ReaderRole.entries.forEach { role ->
-                        ArtifactRow(
-                            title = role.title,
-                            subtitle = role.blurb,
-                            state = artifacts[role.key] ?: ArtifactState(),
-                            onDownload = { vm.downloadReader(role) },
-                            onDelete = { vm.deleteReader(role) },
-                            onImport = {
-                                pendingReader = role
-                                readerImporter.launch(arrayOf("application/octet-stream", "*/*"))
-                            },
-                        )
-                    }
+                    ModelGroup(
+                        title = tr("Rizeh · LiteRT line readers", "Rizeh · خوانشگرهای خط LiteRT"),
+                        assets = ModelAssets.rizehReaders,
+                        vm = vm,
+                        stateOf = stateOf,
+                    )
+                    ModelGroup(
+                        title = tr("Microscopy · ONNX page OCR", "Microscopy · OCR صفحه با ONNX"),
+                        assets = ModelAssets.microscopy,
+                        vm = vm,
+                        stateOf = stateOf,
+                    )
                 }
             }
 
             item {
                 SectionCard(
-                    title = "About",
-                    supporting = "Bina OCR reads images and PDFs with the Bina 0.4 Rizeh readers on this device.",
+                    title = tr("About", "درباره"),
+                    supporting = tr(
+                        "Bina OCR reads images and PDFs with the Bina 0.4 models on this device.",
+                        "بینا OCR تصاویر و پی‌دی‌اف‌ها را با مدل‌های بینا ۰.۴ روی همین دستگاه می‌خواند.",
+                    ),
                 ) {
-                    TextButton(onClick = { showAbout = true }) { Text("Attribution & licenses") }
+                    TextButton(onClick = { showAbout = true }) { Text(tr("Attribution & licenses", "ارجاع‌ها و مجوزها")) }
                 }
             }
 
@@ -372,45 +395,82 @@ fun SettingsScreen(vm: MainViewModel) {
     if (showAbout) {
         AlertDialog(
             onDismissRequest = { showAbout = false },
-            title = { Text("Attribution") },
+            title = { Text(tr("Attribution", "ارجاع‌ها")) },
             text = {
                 Column {
                     Text(
-                        "Reader weights: Bina 0.4 Rizeh by Reza2kn, released under CC BY-NC 4.0. " +
-                            "The LiteRT INT4 conversion and its validation are part of the same release. " +
-                            "Detector/layout components of the original pipeline derive from Surya.",
+                        tr(
+                            "Rizeh (line readers, LiteRT INT4) and Microscopy (ONNX detector + reader) are by " +
+                                "Reza2kn and released under CC BY-NC 4.0. Microscopy is a fine-tune of " +
+                                "llamaindex/OCRia-nano-1; the detector components of the original Bina pipeline " +
+                                "derive from Surya.",
+                            "مدل Rizeh (خوانشگرهای خط، LiteRT INT4) و Microscopy (آشکارساز و خوانشگر ONNX) " +
+                                "ساخته Reza2kn و با مجوز CC BY-NC 4.0 منتشر شده‌اند. Microscopy تنظیم دقیق " +
+                                "llamaindex/OCRia-nano-1 است و بخش آشکارساز خط لوله اصلی Bina از Surya گرفته شده است.",
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "This app runs only the five line readers. Line detection, reading order and bidi " +
-                            "conversion are re-implemented locally; the model card's page-pipeline caveats still apply.",
+                        tr(
+                            "This app runs only the readers and detectors. Line ordering, bidi conversion and " +
+                                "the editor are implemented locally.",
+                            "این برنامه فقط خوانشگرها و آشکارسازها را اجرا می‌کند. ترتیب خواندن، تبدیل دوسویه و " +
+                                "ویرایشگر به‌صورت محلی پیاده‌سازی شده‌اند.",
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "Models are not redistributed here. They are downloaded from " +
-                            "huggingface.co/Reza2kn/Bina-0.4-Rizeh-LiteRT-INT4 at revision 00d4fa4a.",
+                        tr(
+                            "Models are not redistributed here. They are downloaded from huggingface.co at " +
+                                "pinned revisions.",
+                            "مدل‌ها در این برنامه بازتوزیع نمی‌شوند و از huggingface.co با نسخه مشخص دانلود می‌شوند.",
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAbout = false }) { Text("Close") }
+                TextButton(onClick = { showAbout = false }) { Text(tr("Close", "بستن")) }
             },
         )
     }
 }
 
-private fun emptyPage() = ir.bina.ocr.model.PageItem(
-    id = -1L,
-    uri = android.net.Uri.EMPTY,
-    isPdf = false,
-    pdfPageIndex = 0,
-    label = "",
-    sourceName = "",
-    thumbnail = null,
-)
+@Composable
+private fun ModelGroup(
+    title: String,
+    assets: List<ModelAsset>,
+    vm: MainViewModel,
+    stateOf: (ModelAsset) -> ArtifactState,
+) {
+    Spacer(Modifier.height(14.dp))
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    Spacer(Modifier.height(4.dp))
+    assets.forEach { asset ->
+        ArtifactRow(
+            title = tr(asset.title, asset.titleFa),
+            subtitle = tr(asset.detail, asset.detailFa),
+            state = stateOf(asset),
+            onDownload = { vm.downloadAsset(asset) },
+            onDelete = { vm.deleteAsset(asset) },
+        )
+    }
+    if (assets.size > 1) {
+        val done = assets.count { stateOf(it).kind == ArtifactStateKind.INSTALLED }
+        val total = assets.size
+        Text(
+            text = tr("$done/$total installed", "$done از $total نصب شده"),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 
 @Composable
 private fun ArtifactRow(
@@ -419,7 +479,6 @@ private fun ArtifactRow(
     state: ArtifactState,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
-    onImport: () -> Unit,
 ) {
     Column(modifier = Modifier.padding(vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -432,17 +491,23 @@ private fun ArtifactRow(
                 )
                 Spacer(Modifier.height(4.dp))
                 val status = when (state.kind) {
-                    ArtifactStateKind.INSTALLED -> "Installed · ${formatBytes(state.totalBytes)}"
+                    ArtifactStateKind.INSTALLED -> tr(
+                        "Installed · ${formatBytes(state.totalBytes)}",
+                        "نصب‌شده · ${formatBytes(state.totalBytes)}",
+                    )
                     ArtifactStateKind.DOWNLOADING -> {
                         val progress = state.progress
                         if (progress != null) {
-                            "Downloading · ${(progress * 100f).roundToInt()}%"
+                            tr("Downloading · ${(progress * 100f).roundToInt()}%", "دانلود · ${(progress * 100f).roundToInt()}٪")
                         } else {
-                            "Downloading…"
+                            tr("Downloading…", "در حال دانلود…")
                         }
                     }
-                    ArtifactStateKind.FAILED -> state.message ?: "Download failed"
-                    ArtifactStateKind.ABSENT -> "Not installed · ${formatBytes(state.totalBytes)}"
+                    ArtifactStateKind.FAILED -> state.message ?: tr("Download failed", "دانلود ناموفق")
+                    ArtifactStateKind.ABSENT -> tr(
+                        "Not installed · ${formatBytes(state.totalBytes)}",
+                        "نصب نشده · ${formatBytes(state.totalBytes)}",
+                    )
                 }
                 Text(
                     text = status,
@@ -460,19 +525,16 @@ private fun ArtifactRow(
                     modifier = Modifier.size(26.dp),
                 )
                 ArtifactStateKind.INSTALLED -> IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Delete $title")
+                    Icon(Icons.Rounded.Delete, contentDescription = tr("Delete $title", "حذف $title"))
                 }
                 else -> IconButton(onClick = onDownload) {
-                    Icon(Icons.Rounded.Download, contentDescription = "Download $title")
+                    Icon(Icons.Rounded.Download, contentDescription = tr("Download $title", "دانلود $title"))
                 }
             }
         }
         if (state.kind == ArtifactStateKind.DOWNLOADING) {
             Spacer(Modifier.height(8.dp))
             ThinProgress(state.progress)
-        }
-        TextButton(onClick = onImport) {
-            Text("Import file…", style = MaterialTheme.typography.labelMedium)
         }
     }
 }

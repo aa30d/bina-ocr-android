@@ -84,9 +84,12 @@ fun ProcessingScreen(vm: MainViewModel) {
                 )
                 Text(
                     text = if (current != null) {
-                        "page ${current.pageIndex + 1} / ${current.pageCount}"
+                        tr(
+                            "page ${current.pageIndex + 1} / ${current.pageCount}",
+                            "صفحه ${current.pageIndex + 1} از ${current.pageCount}",
+                        )
                     } else {
-                        "starting"
+                        tr("starting", "شروع")
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -96,7 +99,7 @@ fun ProcessingScreen(vm: MainViewModel) {
 
         Spacer(Modifier.height(28.dp))
         Text(
-            text = current?.stage ?: "Preparing the reader",
+            text = localizedStage(current?.stage),
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center,
         )
@@ -114,14 +117,20 @@ fun ProcessingScreen(vm: MainViewModel) {
             ThinProgress(current.linesDone.toFloat() / current.linesTotal.toFloat(), Modifier.fillMaxWidth(0.7f))
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "line ${current.linesDone} of ${current.linesTotal}",
+                text = tr(
+                    "line ${current.linesDone} of ${current.linesTotal}",
+                    "خط ${current.linesDone} از ${current.linesTotal}",
+                ),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "elapsed ${formatDuration(elapsed)} · everything stays on this device",
+            text = tr(
+                "elapsed ${formatDuration(elapsed)} · everything stays on this device",
+                "زمان ${formatDuration(elapsed)} · همه‌چیز روی همین دستگاه می‌ماند",
+            ),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -130,7 +139,17 @@ fun ProcessingScreen(vm: MainViewModel) {
         OutlinedButton(onClick = { vm.cancelOcr() }, shape = CircleShape) {
             Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Cancel")
+            Text(tr("Cancel", "لغو"))
         }
     }
+}
+
+/** The engine reports a handful of stable stage names; show them in the app language. */
+@Composable
+private fun localizedStage(stage: String?): String = when (stage) {
+    null -> tr("Preparing the reader", "آماده‌سازی خوانشگر")
+    "Opening page" -> tr("Opening page", "باز کردن صفحه")
+    "Finding text lines" -> tr("Finding text lines", "یافتن خطوط متن")
+    "Reading lines" -> tr("Reading lines", "خواندن خطوط")
+    else -> stage
 }

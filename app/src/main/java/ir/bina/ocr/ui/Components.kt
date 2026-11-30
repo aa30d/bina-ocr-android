@@ -47,7 +47,7 @@ fun ScreenHeader(
             IconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = tr("Back", "بازگشت"),
                 )
             }
         } else {

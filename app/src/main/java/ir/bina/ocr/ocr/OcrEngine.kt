@@ -1,7 +1,9 @@
 package ir.bina.ocr.ocr
 
 import android.content.Context
+import ir.bina.ocr.data.ModelAssets
 import ir.bina.ocr.data.ModelStore
+import ir.bina.ocr.model.ModelFamily
 import ir.bina.ocr.model.OcrOptions
 import ir.bina.ocr.model.PageItem
 import ir.bina.ocr.model.PageResult
@@ -12,13 +14,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Orchestrates a whole run: pages in, page texts out. Readers are opened lazily
- * per role and closed at the end of the run.
+ * Orchestrates a whole run: pages in, page texts out.
+ *
+ * Two backends live behind the same loop: Rizeh (LiteRT line readers, opened per
+ * role) and Microscopy (ONNX detectors + reader). Both are opened lazily on the
+ * first page that needs them and closed when the run ends.
  */
 class OcrEngine(
     private val context: Context,
     private val models: ModelStore,
 ) {
+
+    private data class PageOutcome(
+        val text: String,
+        val lineCount: Int,
+        val confidence: Float,
+    )
 
     suspend fun recognize(
         pages: List<PageItem>,
@@ -28,7 +39,9 @@ class OcrEngine(
     ): List<PageResult> = withContext(Dispatchers.Default) {
         val alphabet = Vocabulary.load(models.vocabFile)
         val loader = PageLoader(context)
-        val recognizers = HashMap<ReaderRole, BinaRecognizer>()
+        val rizehReaders = HashMap<ReaderRole, BinaRecognizer>()
+        var microReader: MicroscopyReader? = null
+        var microDetectors: List<MicroscopyDetector> = emptyList()
         val results = ArrayList<PageResult>(pages.size)
         val runStarted = System.currentTimeMillis()
         try {
@@ -67,9 +80,6 @@ class OcrEngine(
 
                 try {
                     val gray = GrayImage.fromBitmap(bitmap, options.pageScale.maxSide)
-                    val recognizer = recognizers.getOrPut(role) {
-                        BinaRecognizer(models.readerFile(role), alphabet, options.threads)
-                    }
                     onProgress(
                         ProcessingState(
                             pageIndex = index,
@@ -81,30 +91,74 @@ class OcrEngine(
                             startedAtMillis = runStarted,
                         ),
                     )
-                    val processor = PageProcessor(options, recognizer)
-                    val processed = processor.process(
-                        source = gray,
-                        onLine = { done, total ->
-                            onProgress(
-                                ProcessingState(
-                                    pageIndex = index,
-                                    pageCount = pages.size,
-                                    pageLabel = item.label,
-                                    linesDone = done,
-                                    linesTotal = total,
-                                    stage = "Reading lines",
-                                    startedAtMillis = runStarted,
-                                ),
+
+                    val outcome = when (options.family) {
+                        ModelFamily.RIZEH -> {
+                            val recognizer = rizehReaders.getOrPut(role) {
+                                BinaRecognizer(models.readerFile(role), alphabet, options.threads)
+                            }
+                            val processed = PageProcessor(options, recognizer).process(
+                                source = gray,
+                                onLine = { done, total ->
+                                    onProgress(
+                                        ProcessingState(
+                                            pageIndex = index,
+                                            pageCount = pages.size,
+                                            pageLabel = item.label,
+                                            linesDone = done,
+                                            linesTotal = total,
+                                            stage = "Reading lines",
+                                            startedAtMillis = runStarted,
+                                        ),
+                                    )
+                                },
+                                isActive = isActive,
                             )
-                        },
-                        isActive = isActive,
-                    )
+                            PageOutcome(processed.text, processed.lineCount, processed.confidence)
+                        }
+
+                        ModelFamily.MICROSCOPY -> {
+                            val reader = microReader ?: MicroscopyReader(
+                                modelFile = models.file(ModelAssets.microReader(options.precision)),
+                                alphabet = alphabet,
+                                threads = options.threads,
+                            ).also { microReader = it }
+                            if (microDetectors.isEmpty()) {
+                                microDetectors = MicroscopyDetector.create(
+                                    choice = options.detector,
+                                    main = models.file(ModelAssets.microDetMain),
+                                    printed = models.file(ModelAssets.microDetPrint),
+                                    threads = options.threads,
+                                )
+                            }
+                            val processed = MicroscopyProcessor(options, reader, microDetectors).process(
+                                bitmap = bitmap,
+                                gray = gray,
+                                onLine = { done, total ->
+                                    onProgress(
+                                        ProcessingState(
+                                            pageIndex = index,
+                                            pageCount = pages.size,
+                                            pageLabel = item.label,
+                                            linesDone = done,
+                                            linesTotal = total,
+                                            stage = "Reading lines",
+                                            startedAtMillis = runStarted,
+                                        ),
+                                    )
+                                },
+                                isActive = isActive,
+                            )
+                            PageOutcome(processed.text, processed.lineCount, processed.confidence)
+                        }
+                    }
+
                     results.add(
                         PageResult(
                             label = item.label,
-                            text = processed.text,
-                            lineCount = processed.lineCount,
-                            confidence = processed.confidence,
+                            text = outcome.text,
+                            lineCount = outcome.lineCount,
+                            confidence = outcome.confidence,
                             millis = System.currentTimeMillis() - pageStarted,
                         ),
                     )
@@ -126,8 +180,12 @@ class OcrEngine(
                 }
             }
         } finally {
-            recognizers.values.forEach { runCatching { it.close() } }
-            recognizers.clear()
+            rizehReaders.values.forEach { runCatching { it.close() } }
+            rizehReaders.clear()
+            microDetectors.forEach { runCatching { it.close() } }
+            microDetectors = emptyList()
+            runCatching { microReader?.close() }
+            microReader = null
         }
         results
     }

@@ -16,13 +16,16 @@ import java.net.URL
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
+/** A model file that was installed from device storage. */
+data class ImportedModel(val asset: ModelAsset, val verified: Boolean)
+
 /**
- * Owns the on-device copy of the Bina 0.4 Rizeh LiteRT-INT4 readers.
+ * Owns the on-device copies of every Bina model.
  *
- * Nothing is bundled in the APK: the five readers are ~21 MB each, so the user
- * downloads exactly the readers they need, straight from the pinned Hugging Face
- * revision. Every reader download is verified against the SHA-256 digest that the
- * model repository publishes, and the vocabulary is validated as JSON.
+ * Nothing is bundled in the APK. Files are downloaded from a pinned revision of
+ * the Hugging Face repositories (or imported from storage), verified against the
+ * size and SHA-256 that the repositories publish, and kept below
+ * `filesDir/models`.
  */
 class ModelStore(context: Context) {
 
@@ -32,80 +35,114 @@ class ModelStore(context: Context) {
         get() = File(appContext.filesDir, "models").also { it.mkdirs() }
 
     val vocabFile: File
-        get() = File(modelsDir, VOCAB_PATH)
+        get() = file(ModelAssets.vocab)
 
-    fun readerFile(role: ReaderRole): File = File(modelsDir, readerPath(role))
+    fun file(asset: ModelAsset): File = File(modelsDir, asset.path)
 
-    fun isVocabInstalled(): Boolean = vocabFile.isFile && validateVocab(vocabFile)
-
-    fun isInstalled(role: ReaderRole): Boolean {
-        val file = readerFile(role)
-        return file.isFile && file.length() == READER_BYTES
+    fun isInstalled(asset: ModelAsset): Boolean {
+        val target = file(asset)
+        if (!target.isFile) return false
+        if (asset.sha256 == null) return validateVocab(target)
+        return target.length() == asset.bytes
     }
 
-    fun isReady(roles: Set<ReaderRole>): Boolean =
-        isVocabInstalled() && roles.all { isInstalled(it) }
+    fun isVocabInstalled(): Boolean = validateVocab(vocabFile)
 
-    fun installedBytes(): Long {
-        var total = if (isVocabInstalled()) vocabFile.length() else 0L
-        ReaderRole.entries.forEach { role ->
-            if (isInstalled(role)) total += readerFile(role).length()
+    fun areInstalled(assets: List<ModelAsset>): Boolean = assets.all { isInstalled(it) }
+
+    /** Rizeh convenience. */
+    fun readerFile(role: ReaderRole): File = file(ModelAssets.rizeh(role))
+
+    fun isInstalled(role: ReaderRole): Boolean = isInstalled(ModelAssets.rizeh(role))
+
+    fun installedBytes(): Long = ModelAssets.all.filter { isInstalled(it) }.sumOf { file(it).length() }
+
+    fun delete(asset: ModelAsset) {
+        runCatching { file(asset).delete() }
+    }
+
+    fun deleteReader(role: ReaderRole) = delete(ModelAssets.rizeh(role))
+
+    fun deleteVocab() = delete(ModelAssets.vocab)
+
+    // ---------------------------------------------------------------- downloads
+
+    suspend fun download(
+        asset: ModelAsset,
+        onProgress: (Long, Long) -> Unit,
+        onStage: (String) -> Unit = {},
+    ): Result<Unit> = downloadUrl(
+        url = asset.downloadUrl,
+        target = file(asset),
+        expectedBytes = asset.bytes,
+        expectedSha256 = asset.sha256,
+        validate = if (asset.key == ModelAssets.VOCAB_KEY) ::validateVocab else null,
+        onProgress = onProgress,
+        onStage = onStage,
+    )
+
+    // ------------------------------------------------------------------ imports
+
+    /**
+     * Installs a file the user picked from storage.
+     *
+     * The file is hashed while it is copied; a known SHA-256 (or, failing that,
+     * an exact size plus the matching file name) decides which slot it belongs
+     * to, so a side-loaded `reader.onnx`, `det_print.onnx`, `vocab.json` or any
+     * Rizeh `.tflite` lands in the right place without asking.
+     */
+    suspend fun importModel(uri: Uri, displayName: String): Result<ImportedModel> = withContext(Dispatchers.IO) {
+        val temp = File(modelsDir, "import-${System.currentTimeMillis()}.tmp")
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val input = appContext.contentResolver.openInputStream(uri)
+                ?: return@withContext Result.failure(IOException("Cannot open the selected file"))
+            var size = 0L
+            input.use { stream ->
+                BufferedOutputStream(FileOutputStream(temp), 64 * 1024).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        size += read
+                    }
+                    output.flush()
+                }
+            }
+            val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+            val known = ModelAssets.bySha256(sha)
+            val bySize = if (known == null) ModelAssets.bySizeAndName(size, displayName) else null
+            val asset = known ?: bySize ?: if (validateVocab(temp)) ModelAssets.vocab else null
+            if (asset == null) {
+                temp.delete()
+                return@withContext Result.failure(
+                    IOException("This file is not a Bina model (unexpected size or checksum)"),
+                )
+            }
+
+            val target = file(asset)
+            target.parentFile?.mkdirs()
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            Result.success(ImportedModel(asset, verified = known != null || asset.key == ModelAssets.VOCAB_KEY))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            runCatching { temp.delete() }
+            throw cancelled
+        } catch (error: Throwable) {
+            runCatching { temp.delete() }
+            Result.failure(IOException(error.message ?: error.javaClass.simpleName, error))
         }
-        return total
     }
 
-    suspend fun downloadReader(
-        role: ReaderRole,
-        onProgress: (Long, Long) -> Unit,
-        onStage: (String) -> Unit = {},
-    ): Result<Unit> = download(
-        url = "$REPO_BASE/${readerPath(role)}?download=true",
-        target = readerFile(role),
-        expectedBytes = READER_BYTES,
-        expectedSha256 = role.sha256,
-        validate = null,
-        onProgress = onProgress,
-        onStage = onStage,
-    )
+    // ------------------------------------------------------------------ helpers
 
-    suspend fun downloadVocab(
-        onProgress: (Long, Long) -> Unit,
-        onStage: (String) -> Unit = {},
-    ): Result<Unit> = download(
-        url = "$REPO_BASE/$VOCAB_PATH?download=true",
-        target = vocabFile,
-        expectedBytes = VOCAB_BYTES,
-        expectedSha256 = null,
-        validate = ::validateVocab,
-        onProgress = onProgress,
-        onStage = onStage,
-    )
-
-    suspend fun importReader(role: ReaderRole, uri: Uri): Result<Unit> = copyInto(
-        uri = uri,
-        target = readerFile(role),
-        expectedBytes = READER_BYTES,
-        expectedSha256 = role.sha256,
-        validate = null,
-    )
-
-    suspend fun importVocab(uri: Uri): Result<Unit> = copyInto(
-        uri = uri,
-        target = vocabFile,
-        expectedBytes = 0L,
-        expectedSha256 = null,
-        validate = ::validateVocab,
-    )
-
-    fun deleteReader(role: ReaderRole) {
-        runCatching { readerFile(role).delete() }
-    }
-
-    fun deleteVocab() {
-        runCatching { vocabFile.delete() }
-    }
-
-    private suspend fun download(
+    private suspend fun downloadUrl(
         url: String,
         target: File,
         expectedBytes: Long,
@@ -183,76 +220,9 @@ class ModelStore(context: Context) {
         }
     }
 
-    private suspend fun copyInto(
-        uri: Uri,
-        target: File,
-        expectedBytes: Long,
-        expectedSha256: String?,
-        validate: ((File) -> Boolean)?,
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        val temp = File(target.parentFile, target.name + ".import")
-        try {
-            target.parentFile?.mkdirs()
-            if (temp.exists()) temp.delete()
-            val digest = MessageDigest.getInstance("SHA-256")
-            val input = appContext.contentResolver.openInputStream(uri)
-                ?: return@withContext Result.failure(IOException("Cannot open the selected file"))
-            input.use { stream ->
-                BufferedOutputStream(FileOutputStream(temp), 64 * 1024).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = stream.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                    }
-                    output.flush()
-                }
-            }
-            if (expectedBytes > 0L && temp.length() != expectedBytes) {
-                throw IOException("Expected $expectedBytes bytes, got ${temp.length()}")
-            }
-            if (expectedSha256 != null) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-                if (!actual.equals(expectedSha256, ignoreCase = true)) {
-                    throw IOException("Checksum mismatch")
-                }
-            }
-            if (validate != null && !validate(temp)) {
-                throw IOException("This file is not a Bina artifact")
-            }
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-            }
-            Result.success(Unit)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            runCatching { temp.delete() }
-            throw cancelled
-        } catch (error: Throwable) {
-            runCatching { temp.delete() }
-            Result.failure(IOException(error.message ?: error.javaClass.simpleName, error))
-        }
-    }
-
     private fun validateVocab(file: File): Boolean = runCatching {
         val json = JSONObject(file.readText())
         val chars = json.getJSONArray("chars")
         chars.length() >= 1000
     }.getOrDefault(false)
-
-    companion object {
-        /** Pinned revision of the model repository (2026-11-07). */
-        const val REPO_REVISION = "00d4fa4ab79d479186a43c37631138fb4a430ea4"
-        const val REPO_ID = "Reza2kn/Bina-0.4-Rizeh-LiteRT-INT4"
-        val REPO_BASE: String = "https://huggingface.co/$REPO_ID/resolve/$REPO_REVISION"
-
-        const val READER_BYTES = 21_037_104L
-        const val VOCAB_BYTES = 20_007L
-        const val VOCAB_PATH = "vocab.json"
-
-        fun readerPath(role: ReaderRole): String =
-            "components/${role.key}/litert/recognizer-dynamic4-block32.tflite"
-    }
 }
