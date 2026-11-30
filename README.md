@@ -5,8 +5,8 @@
 On-device OCR for images and PDFs with the **Bina 0.4** models — either the
 **[Rizeh LiteRT-INT4](https://huggingface.co/Reza2kn/Bina-0.4-Rizeh-LiteRT-INT4)**
 line readers or the
-**[Microscopy](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy)** ONNX
-detector + page reader. A small, single-activity Compose app with a Material 3
+**[Microscopy-LiteRT](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-LiteRT)**
+LiteRT detectors + page reader. A small, single-activity Compose app with a Material 3
 Expressive look, Material You colours and an English/Persian UI: pick many images
 at once (or a PDF), read every page, edit the recognised text in a plain editor,
 then save it to a file or share it.
@@ -35,9 +35,9 @@ conversion) runs locally on the CPU.
 | **Page separator** | Fully customisable template inserted between pages, with a live preview. Default: `$PAGE\n\n---\n\n`. |
 | **Output** | Copy, save as `.txt` or `.md` through the system file picker, share as text or as a `.txt` attachment. |
 | **Draft** | The last document is kept on device; the home screen offers to continue it. |
-| **Two model families** | *Rizeh* (five INT4 LiteRT line readers, fast) and *Microscopy* (`det_main`/`det_print` ONNX line detectors + a CTC page reader, better on mixed layouts and tables). |
+| **Two model families** | *Rizeh* (five INT4 LiteRT line readers, fast) and *Microscopy* (`det_main`/`det_print` LiteRT line detectors with a dynamic page size + a CTC reader, better on mixed layouts and tables). |
 | **Reader on the home screen** | Family, reader role (Rizeh) or precision/detector (Microscopy) are chosen on the *first* screen, next to a one-tap **Install** button and the exact list of missing files. |
-| **Load from storage** | *Load a model from storage* imports files you already have; each is SHA-256-hashed and matched to its slot, so a `.tflite`, `reader.onnx`, `det_print.onnx` or `vocab.json` needs no extra choice. |
+| **Load from storage** | *Load a model from storage* imports files you already have; each is SHA-256-hashed and matched to its slot, so a Rizeh `.tflite`, `reader.tflite`, `det_print.tflite` or `vocab.json` needs no extra choice. |
 | **Material You & Persian** | Wallpaper-based dynamic colour on Android 12+ (switchable), and a full Persian/right-to-left UI with a language picker (System / English / فارسی). |
 | **Model manager** | Per-file download/delete in Settings, “download every model”, and the same storage import. Byte-size and SHA-256 checks. |
 
@@ -57,9 +57,9 @@ internet connection for the first Gradle sync.
 ```
 
 * `compileSdk` / `targetSdk` 36, `minSdk` 26, JDK 17, AGP 8.13.2, Kotlin 2.2.21,
-  Compose (Material 3 1.4), LiteRT 2.4.1, ONNX Runtime Android 1.20.0.
-* The LiteRT and ONNX Runtime libraries are bundled in the APK; the **models are
-  not** (5 × 21 MB for Rizeh, 47 MB for Microscopy, 20 KB vocabulary).
+  Compose (Material 3 1.4), LiteRT 2.4.1.
+* The LiteRT runtime is bundled in the APK; the **models are not** (5 × 21 MB
+  for Rizeh, 40 MB for Microscopy, 20 KB vocabulary).
 * Release builds enable R8; the required LiteRT/TFLite classes are kept by
   `app/proguard-rules.pro`.
 
@@ -110,17 +110,16 @@ says exactly how many files and how many megabytes are still missing.
 |---|---|---|
 | `vocab.json` | 20 KB | CTC alphabet shared by both releases: `chars[id - 1]`, blank = 0 |
 | `components/body/litert/recognizer-dynamic4-block32.tflite` | 21.0 MB | Rizeh default reader |
-| `reader.onnx` | 32.6 MB | Microscopy full-precision reader |
-| `reader.int8.onnx` | 8.9 MB | Microscopy quantised reader |
-| `det_main.onnx` | 2.9 MB | Microscopy handwriting detector |
-| `det_print.onnx` | 2.9 MB | Microscopy printed-text detector |
+| `reader.tflite` | 33.1 MB | Microscopy CTC reader, signatures `w256` … `w4096` |
+| `det_main.tflite` | 3.3 MB | Microscopy handwriting detector, dynamic page size |
+| `det_print.tflite` | 3.3 MB | Microscopy printed-text detector, dynamic page size |
 
 The other four Rizeh readers (about 21 MB each) and every Microscopy file are
 listed individually in **Settings → Models**; *Download every model* fetches all
 of them.
 
 Everything is fetched from **pinned revisions** — Rizeh `00d4fa4a…` (2026-11-07)
-and Microscopy `af1c7760…` (2026-11-30) — and stored in `filesDir/models/`:
+and Microscopy-LiteRT `fb36fdf9…` (2026-11-30) — and stored in `filesDir/models/`:
 
 ```
 filesDir/models/
@@ -132,10 +131,9 @@ filesDir/models/
 │   ├── numeric_math/litert/recognizer-dynamic4-block32.tflite
 │   └── degraded/litert/recognizer-dynamic4-block32.tflite
 └── microscopy/
-    ├── reader.onnx
-    ├── reader.int8.onnx
-    ├── det_main.onnx
-    └── det_print.onnx
+    ├── reader.tflite
+    ├── det_main.tflite
+    └── det_print.tflite
 ```
 
 ### Load a model from storage
@@ -175,31 +173,39 @@ same way.
   bracket mirroring, presentation forms and tatweel normalisation), using
   `Character.getDirectionality`.
 
-### Microscopy (ONNX) contract
+### Microscopy (LiteRT) contract
 
 `ocr/Microscopy.kt` implements the page pipeline of
-[`Reza2kn/Bina-0.4-Microscopy`](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy)
-with ONNX Runtime:
+[`Reza2kn/Bina-0.4-Microscopy-LiteRT`](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-LiteRT),
+the LiteRT port of the Microscopy page OCR, exactly as `microscopy_litert.py`
+describes it:
 
-* **Detector** (`det_main.onnx` for handwriting, `det_print.onnx` for print):
-  input `x` float32 NCHW `[1, 3, h, w]`, pixels normalised to `[-1, 1]` on a
-  canvas whose sides are multiples of 32 px (long side ≤ 1024). The probability
-  map is thresholded (0.30 main / 0.20 print), 8-connected components with an
-  area of at least 4 px become lines, and each component is padded to
-  `width + 0.6 × height` by `height × 1.6` (main) or `× 1.9` (print).
+* **Detector** (`det_main.tflite` for handwriting, `det_print.tflite` for print):
+  input NHWC `(1, H, W, 3)` float32 in `[-1, 1]`, both sides multiples of 32 px
+  with the long side ≤ 1024. The tensor is resized with `resizeInput` +
+  `allocateTensors` per page, because the model has a dynamic page size. Output
+  is the half-resolution probability map `(1, H/2, W/2, 1)`; it is thresholded
+  (0.30 main / 0.20 print), 8-connected components with an area of at least 4 px
+  become lines, and each component is padded to `width + 0.6 × height` by
+  `height × 1.6` (main) or `× 1.9` (print).
 * **Reading order**: columns are split where the horizontal gap exceeds
   `0.4 × median line height`, taken right to left; inside a column, lines are
   grouped by centre distance (< `0.55 × height`) and sorted right to left,
   recursively. This is what makes two-column pages behave.
-* **Reader** (`reader.onnx` or `reader.int8.onnx`): batch of 64 px-high crops,
-  input `x` float32 `[N, 1, 64, paddedWidth]` (right-padded to a multiple of 8)
-  plus `widths` int64 `[N]`; output log-probs `[N, T, 1618]`. Decoding is CTC:
-  argmax per frame, drop blank 0 and repeats, map `id → chars[id - 1]`, then
-  `Bidi.flip(..., baseRtl = true)`; lines below 0.5 mean confidence are dropped.
+* **Reader** (`reader.tflite`): five signatures `w256`, `w512`, `w1024`,
+  `w2048`, `w4096`, sharing weights. `args_0` is the 64 px-high ink map
+  `(1, 1, 64, Wb)` zero-padded to the bucket, `args_1` is the int32 true width;
+  the output is the log-probability map `(1, Wb/4, 1625)`. Decoding is CTC over
+  the first `⌈width/4⌉` frames: argmax, drop blank 0 and repeats, map
+  `id → chars[id - 1]`, then `Bidi.flip(..., baseRtl = true)`; the confidence of
+  a line is the mean `exp(max log-prob)` of its kept frames.
+* Lines wider than 4096 px at 64 px height (roughly 250 characters) are cut at
+  4096 px and lines below 0.5 mean confidence are dropped, as in the reference.
 * *Auto* runs both detectors and keeps the page with the better
-  `Σ length × confidence` score over its confident lines.
+  `Σ length × confidence` score over its confident lines; *Handwriting* and
+  *Printed* run a single branch (about twice as fast, weaker on tables).
 
-### Line crop contract
+### Line crop contract### Line crop contract
 
 `LineCropper` mirrors `geometry.crop_line64` and `polarity.is_dark_line`:
 
@@ -288,7 +294,7 @@ app/src/main/java/ir/bina/ocr/
 │   ├── Bidi.kt                port of rtl.py
 │   ├── Vocabulary.kt          vocab.json → alphabet
 │   ├── PageProcessor.kt       one Rizeh page → text
-│   ├── Microscopy.kt          ONNX detectors, page reader, RTL reading order
+│   ├── Microscopy.kt          LiteRT detectors + reader, RTL reading order
 │   └── OcrEngine.kt           all pages → page results, progress, cancellation
 ├── ui/                        theme, components, Home / Processing / Editor / Settings,
 │                              Strings.kt (English/Persian + LocalPersian)
@@ -306,7 +312,9 @@ app/src/main/java/ir/bina/ocr/
 * **Single-column assumption (Rizeh).** Rizeh lines are read top-to-bottom; a
   two-column page is detected as wide lines. Microscopy is not projection based —
   it splits the page into columns and reads them right-to-left — so prefer it for
-  mixed layouts, tables and two-column pages.
+  mixed layouts, tables and two-column pages. Its line boxes are axis-aligned
+  bounding boxes of the detector components, while the Python reference fits a
+  minimum-area rectangle, so slanted lines are padded a little more generously.
 * **No layout or table structure.** Tables come out as text lines; no Markdown
   table reconstruction.
 * **Handwriting quality depends on the reader** — try *Body* vs *Printed* vs
@@ -321,8 +329,10 @@ app/src/main/java/ir/bina/ocr/
 * **Model weights: not included, not MIT.** They are downloaded at runtime and
   stay under the [Bina 0.4](https://huggingface.co/Reza2kn/Bina-0.4-Rizeh) terms:
   Rizeh's recogniser weights and the whole
-  [Microscopy](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy) release are
-  CC BY-NC 4.0, Microscopy is a fine-tune of `llamaindex/OCRia-nano-1`, and the
+  [Microscopy-LiteRT](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy-LiteRT)
+  release are CC BY-NC 4.0 (a quantised LiteRT port of
+  [Bina-0.4-Microscopy](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy), itself
+  a fine-tune of `llamaindex/OCRia-nano-1`), and the
   detector components keep their upstream Surya terms. Keep the Bina / Indra /
   Surya attribution and respect the non-commercial restriction if you build on
   them.
@@ -333,7 +343,8 @@ app/src/main/java/ir/bina/ocr/
 | Symptom | What to do |
 |---|---|
 | `Reader has no width512 signature` | The file is not one of the published readers (or a vocabulary file was imported in its place). Delete and re-download. |
-| `Detector is missing: det_main.onnx` | Microscopy needs both detectors when the branch is *Auto*; install them from the home card or Settings → Models. |
+| `Detector is missing: det_main.tflite` | Microscopy needs both detectors when the branch is *Auto*; install them from the home card or Settings → Models. |
+| `Microscopy reader defines w256..w4096` | The picked `.tflite` is not the Microscopy reader (a Rizeh reader has `width512`…). Delete it and re-download. |
 | Persian UI does not change | The language picker is in Settings → Appearance; *System* follows the device locale (a Persian phone starts in Persian). |
 | Model fails to load / `Could not create interpreter` | The INT4 kernels need a recent runtime. Try another LiteRT version in `app/build.gradle.kts` (`com.google.ai.edge.litert:litert`), e.g. 2.3.0/2.4.1, and rebuild. |
 | Download fails with checksum mismatch | Interrupted transfer or a proxy rewriting bytes; retry, or download the `.tflite` on a computer and use **Import file…**. |

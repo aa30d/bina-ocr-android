@@ -70,7 +70,6 @@ import ir.bina.ocr.model.ArtifactStateKind
 import ir.bina.ocr.model.DetectorChoice
 import ir.bina.ocr.model.ModelFamily
 import ir.bina.ocr.model.PageItem
-import ir.bina.ocr.model.ReaderPrecision
 import ir.bina.ocr.model.RoleChoice
 import ir.bina.ocr.model.Screen
 import ir.bina.ocr.util.formatBytes
@@ -274,13 +273,6 @@ private fun ReaderCard(
                         )
                     }
                 } else {
-                    ReaderPrecision.entries.forEach { precision ->
-                        ChoiceChip(
-                            label = tr(precision.label, precision.labelFa),
-                            selected = options.precision == precision,
-                            onClick = { vm.updateOptions { it.copy(precision = precision) } },
-                        )
-                    }
                     DetectorChoice.entries.forEach { detector ->
                         ChoiceChip(
                             label = tr(detector.label, detector.labelFa),

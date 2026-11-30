@@ -1,15 +1,14 @@
 package ir.bina.ocr.ocr
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import ir.bina.ocr.model.DetectorChoice
 import ir.bina.ocr.model.OcrOptions
+import org.tensorflow.lite.Interpreter
 import java.io.Closeable
 import java.io.File
-import java.nio.FloatBuffer
-import java.nio.LongBuffer
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Arrays
 import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.floor
@@ -18,13 +17,17 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Bina 0.4 Microscopy on ONNX Runtime.
+ * Bina 0.4 Microscopy on LiteRT.
  *
- * The release is a 9.56M parameter page OCR: two 0.71M DB-style line detectors
- * (`det_main`, `det_print`) and one 8.14M CTC line reader. The detectors see a
- * 3-channel page resized to a multiple of 32 px (long side ≤ 1024) normalised to
- * [-1, 1] and return a probability map; connected components of that map become
- * line boxes, which are ordered right-to-left and read in width-sorted batches.
+ * `Reza2kn/Bina-0.4-Microscopy-LiteRT` is the same page OCR as the ONNX release,
+ * converted for the LiteRT interpreter: two DB-style line detectors with a
+ * dynamic page size (`det_main`, `det_print`) and one CTC line reader
+ * (`reader.tflite`) with the static width buckets `w256` … `w4096`.
+ *
+ * The detector sees an NHWC page `(1, H, W, 3)` in [-1, 1] where both sides are
+ * multiples of 32 (long side ≤ 1024) and returns a half-resolution probability
+ * map; connected components of that map become line boxes, which are ordered
+ * right-to-left and read one by one.
  */
 class MicroscopyDetector(
     modelFile: File,
@@ -33,16 +36,18 @@ class MicroscopyDetector(
     threads: Int = 2,
 ) : Closeable {
 
-    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
-    private val session: OrtSession
+    private val interpreter: Interpreter
+    private var inputWidth = -1
+    private var inputHeight = -1
+    private var inputBuffer: ByteBuffer = ByteBuffer.allocateDirect(0)
+    private var inputFloats = FloatArray(0)
 
     init {
         require(modelFile.isFile) { "Detector is missing: ${modelFile.name}" }
-        val options = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(threads.coerceIn(1, 4))
-            setInterOpNumThreads(1)
-        }
-        session = env.createSession(modelFile.absolutePath, options)
+        val options = Interpreter.Options()
+            .setNumThreads(threads.coerceIn(1, 4))
+            .setUseXNNPACK(true)
+        interpreter = Interpreter(modelFile, options)
     }
 
     /**
@@ -53,52 +58,45 @@ class MicroscopyDetector(
     fun detect(pixels: IntArray, width: Int, height: Int): List<LineBox> {
         if (width < 32 || height < 32) return emptyList()
         val plane = width * height
-        val input = FloatBuffer.allocate(plane * 3)
+        if (pixels.size < plane) return emptyList()
+
+        if (width != inputWidth || height != inputHeight) {
+            interpreter.resizeInput(0, intArrayOf(1, height, width, 3))
+            interpreter.allocateTensors()
+            inputWidth = width
+            inputHeight = height
+            inputBuffer = ByteBuffer.allocateDirect(plane * 3 * 4).order(ByteOrder.nativeOrder())
+            inputFloats = FloatArray(plane * 3)
+        }
+
+        val floats = inputFloats
+        var cursor = 0
         for (i in 0 until plane) {
             val pixel = pixels[i]
-            input.put(i, ((pixel shr 16) and 0xFF) / 127.5f - 1f)
-            input.put(plane + i, ((pixel shr 8) and 0xFF) / 127.5f - 1f)
-            input.put(plane * 2 + i, (pixel and 0xFF) / 127.5f - 1f)
+            floats[cursor++] = ((pixel shr 16) and 0xFF) / 127.5f - 1f
+            floats[cursor++] = ((pixel shr 8) and 0xFF) / 127.5f - 1f
+            floats[cursor++] = (pixel and 0xFF) / 127.5f - 1f
         }
-        input.rewind()
+        inputBuffer.clear()
+        inputBuffer.asFloatBuffer().put(floats)
+        inputBuffer.rewind()
 
-        val shape = longArrayOf(1L, 3L, height.toLong(), width.toLong())
-        val tensor = OnnxTensor.createTensor(env, input, shape)
-        val result = try {
-            session.run(mapOf("x" to tensor))
-        } finally {
-            tensor.close()
-        }
-        val probability = try {
-            result.map { it.value }.firstOrNull()
-        } finally {
-            result.close()
-        }
-
-        val batch = probability as? Array<*> ?: return emptyList()
-        val first = batch.getOrNull(0) as? Array<*> ?: return emptyList()
-        // [1, 1, H, W] gives one map; [1, H, W] gives the rows directly.
-        val rows: Array<*> = when (val second = first.getOrNull(0)) {
-            is Array<*> -> second
-            is FloatArray -> first
-            else -> return emptyList()
-        }
-        val mapWidth = (rows.getOrNull(0) as? FloatArray)?.size ?: 0
-        val mapHeight = rows.size
+        val outputShape = interpreter.getOutputTensor(0).shape()
+        val mapHeight = if (outputShape.size >= 3) outputShape[outputShape.size - 3] else height / 2
+        val mapWidth = if (outputShape.size >= 2) outputShape[outputShape.size - 2] else width / 2
         if (mapWidth <= 0 || mapHeight <= 0) return emptyList()
 
-        val mask = BooleanArray(mapWidth * mapHeight)
-        for (y in 0 until mapHeight) {
-            val row = rows[y] as? FloatArray ?: continue
-            val base = y * mapWidth
-            for (x in 0 until min(mapWidth, row.size)) {
-                if (row[x] > threshold) mask[base + x] = true
-            }
+        val probability = FloatArray(mapWidth * mapHeight)
+        interpreter.run(inputBuffer, probability)
+
+        val mask = BooleanArray(probability.size)
+        for (i in probability.indices) {
+            if (probability[i] > threshold) mask[i] = true
         }
 
         val boxes = components(mask, mapWidth, mapHeight)
         if (mapWidth == width && mapHeight == height) return boxes
-        // DB heads often emit half-resolution maps; report boxes in page pixels.
+        // The map is half resolution; report boxes in page pixels.
         val scaleX = width.toFloat() / mapWidth.toFloat()
         val scaleY = height.toFloat() / mapHeight.toFloat()
         return boxes.map { box ->
@@ -165,7 +163,7 @@ class MicroscopyDetector(
     }
 
     override fun close() {
-        runCatching { session.close() }
+        runCatching { interpreter.close() }
     }
 
     companion object {
@@ -185,7 +183,15 @@ class MicroscopyDetector(
     }
 }
 
-/** The Microscopy CTC reader: 64 px line crops in, logical-order text out. */
+/**
+ * The Microscopy CTC reader.
+ *
+ * `reader.tflite` exposes five signatures, `w256` … `w4096`: `args_0` is a
+ * float32 ink map `(1, 1, 64, Wb)` zero-padded to the bucket, `args_1` is the
+ * int32 true width, and the output is the log-probability map
+ * `(1, Wb / 4, 1625)`. The width mask makes the padding inert, so a line reads
+ * the same in whichever bucket it lands in.
+ */
 class MicroscopyReader(
     modelFile: File,
     private val alphabet: List<String>,
@@ -194,130 +200,100 @@ class MicroscopyReader(
 
     data class Line(val text: String, val confidence: Float)
 
-    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
-    private val session: OrtSession
+    private val interpreter: Interpreter
+    private val signatureKeys: Set<String>
+    private val floatBuffers = HashMap<Int, ByteBuffer>()
+    private val widthBuffers = HashMap<Int, ByteBuffer>()
+    private val scratch = HashMap<Int, FloatArray>()
+    private val lastWidths = HashMap<Int, Int>()
+    private val logits = HashMap<Int, FloatArray>()
+    private var outputName: String? = null
 
     init {
         require(modelFile.isFile) { "Reader is missing: ${modelFile.name}" }
-        val options = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(threads.coerceIn(1, 4))
-            setInterOpNumThreads(1)
+        val options = Interpreter.Options()
+            .setNumThreads(threads.coerceIn(1, 4))
+            .setUseXNNPACK(true)
+        interpreter = Interpreter(modelFile, options)
+        signatureKeys = interpreter.signatureKeys.toSet()
+        require(signatureKeys.isNotEmpty()) {
+            "This .tflite file has no signature defs; a Microscopy reader defines w256..w4096"
         }
-        session = env.createSession(modelFile.absolutePath, options)
     }
 
-    /** Reads a batch of crops. Crops are sorted by width internally, like the reference. */
-    fun read(crops: List<LineCropper.Crop>): List<Line> {
-        if (crops.isEmpty()) return emptyList()
-        val output = arrayOfNulls<Line>(crops.size)
-        val order = crops.indices.sortedBy { crops[it].width }
-        var cursor = 0
-        while (cursor < order.size) {
-            val first = crops[order[cursor]].width
-            val batchLimit = when {
-                first <= 1024 -> 4
-                first <= 4096 -> 2
-                else -> 1
-            }
-            val size = min(batchLimit, order.size - cursor)
-            val indices = order.subList(cursor, cursor + size)
-            readBatch(crops, indices, output)
-            cursor += size
-        }
-        return output.map { it ?: Line("", 0f) }
+    /** Reads every crop; the result list matches [crops] one to one. */
+    fun read(crops: List<LineCropper.Crop>): List<Line> = crops.map { crop ->
+        runCatching { readOne(crop) }.getOrDefault(Line("", 0f))
     }
 
-    private fun readBatch(
-        crops: List<LineCropper.Crop>,
-        indices: List<Int>,
-        output: Array<Line?>,
-    ) {
-        val batch = indices.size
-        val maxWidth = indices.maxOf { crops[it].width }
-        val padded = ceil(maxWidth / 8f).toInt() * 8
-        val pixels = FloatArray(batch * 64 * padded)
-        val widths = LongArray(batch)
-        for ((slot, index) in indices.withIndex()) {
-            val crop = crops[index]
-            widths[slot] = crop.width.toLong()
-            val base = slot * 64 * padded
+    private fun readOne(crop: LineCropper.Crop): Line {
+        val width = min(crop.width, MAX_LINE_WIDTH)
+        if (width < 2 || crop.ink.size < 64 * crop.width) return Line("", 0f)
+
+        val bucket = bucketFor(width)
+        val key = "w$bucket"
+        if (key !in signatureKeys) return Line("", 0f)
+
+        val floats = scratch.getOrPut(bucket) { FloatArray(64 * bucket) }
+        val previousWidth = lastWidths[bucket] ?: 0
+        if (previousWidth > 0 && previousWidth != width) {
             for (row in 0 until 64) {
-                System.arraycopy(crop.ink, row * crop.width, pixels, base + row * padded, crop.width)
+                val start = row * bucket
+                Arrays.fill(floats, start, start + min(previousWidth, bucket), 0f)
             }
         }
+        for (row in 0 until 64) {
+            System.arraycopy(crop.ink, row * crop.width, floats, row * bucket, width)
+        }
+        lastWidths[bucket] = width
 
-        val xTensor = OnnxTensor.createTensor(
-            env,
-            FloatBuffer.wrap(pixels),
-            longArrayOf(batch.toLong(), 1L, 64L, padded.toLong()),
-        )
-        val wTensor = OnnxTensor.createTensor(
-            env,
-            LongBuffer.wrap(widths),
-            longArrayOf(batch.toLong()),
-        )
-        val result = try {
-            session.run(mapOf("x" to xTensor, "widths" to wTensor))
-        } finally {
-            xTensor.close()
-            wTensor.close()
+        val pixelBuffer = floatBuffers.getOrPut(bucket) {
+            ByteBuffer.allocateDirect(64 * bucket * 4).order(ByteOrder.nativeOrder())
         }
-        try {
-            val outputs = result.map { it.value }
-            val logits = outputs.getOrNull(0) as? Array<*> ?: return
-            val lengths = if (outputs.size > 1) readLengths(outputs[1], batch) else LongArray(batch) { -1L }
-            for (slot in 0 until batch) {
-                val frames = logits.getOrNull(slot) as? Array<*> ?: continue
-                output[indices[slot]] = decode(
-                    frames = frames,
-                    length = lengths[slot].toInt(),
-                    maxWidth = crops[indices[slot]].width,
-                )
-            }
-        } finally {
-            result.close()
-        }
-    }
+        pixelBuffer.clear()
+        pixelBuffer.asFloatBuffer().put(floats)
+        pixelBuffer.rewind()
 
-    private fun readLengths(value: Any?, batch: Int): LongArray {
-        val direct = value as? LongArray
-        if (direct != null) return direct
-        val nested = value as? Array<*>
-        if (nested != null) {
-            val lengths = LongArray(batch)
-            for (i in 0 until min(batch, nested.size)) {
-                val row = nested[i]
-                lengths[i] = when (row) {
-                    is LongArray -> row.firstOrNull() ?: 0L
-                    is IntArray -> (row.firstOrNull() ?: 0).toLong()
-                    is Long -> row
-                    is Int -> row.toLong()
-                    else -> 0L
-                }
-            }
-            return lengths
+        val widthBuffer = widthBuffers.getOrPut(bucket) {
+            ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
         }
-        return LongArray(batch) { -1L }
-    }
+        widthBuffer.clear()
+        widthBuffer.putInt(width)
+        widthBuffer.rewind()
 
-    private fun decode(frames: Array<*>, length: Int, maxWidth: Int): Line {
-        val available = frames.size
-        val usable = when {
-            length < 0 -> available
-            else -> min(length, available)
-        }
+        val inputs = HashMap<String, Any>(2)
+        inputs["args_0"] = pixelBuffer
+        inputs["args_1"] = widthBuffer
+        interpreter.runSignature(inputs, HashMap(), key)
+
+        val name = outputName ?: findOutputName(key)?.also { outputName = it } ?: return Line("", 0f)
+        val tensor = interpreter.getOutputTensorFromSignature(name, key)
+        val shape = tensor.shape()
+        if (shape.size < 3) return Line("", 0f)
+        val framesAvailable = min(shape[shape.size - 2], MAX_FRAMES)
+        val classes = shape[shape.size - 1]
+        if (framesAvailable <= 0 || classes <= 0) return Line("", 0f)
+
+        val needed = framesAvailable * classes
+        val scores = logits.getOrPut(needed) { FloatArray(needed) }
+        val buffer = tensor.asReadOnlyBuffer().order(ByteOrder.nativeOrder())
+        val floatsIn = buffer.asFloatBuffer()
+        floatsIn.rewind()
+        floatsIn.get(scores, 0, min(needed, floatsIn.remaining()))
+
+        val usable = min((width + 3) / 4, framesAvailable)
         val visual = StringBuilder(usable)
         var previous = -1
         var confidenceSum = 0.0
         var kept = 0
         for (t in 0 until usable) {
-            val scores = frames[t] as? FloatArray ?: continue
-            if (scores.isEmpty()) continue
+            val base = t * classes
             var bestId = 0
-            var bestScore = scores[0]
-            for (c in 1 until scores.size) {
-                if (scores[c] > bestScore) {
-                    bestScore = scores[c]
+            var bestScore = scores[base]
+            for (c in 1 until classes) {
+                val score = scores[base + c]
+                if (score > bestScore) {
+                    bestScore = score
                     bestId = c
                 }
             }
@@ -335,13 +311,47 @@ class MicroscopyReader(
             confidenceSum += exp(bestScore.toDouble()).coerceIn(0.0, 1.0)
             kept++
         }
-        val visualText = visual.toString()
-        val confidence = if (kept > 0) (confidenceSum / kept).toFloat() else 0f
-        return Line(text = Bidi.flip(visualText, baseRtl = true), confidence = confidence)
+
+        val text = Bidi.flip(visual.toString(), baseRtl = true)
+        return Line(text = text, confidence = if (kept > 0) (confidenceSum / kept).toFloat() else 0f)
+    }
+
+    /** The converter names the signature output `output_0`; accept the usual alternatives. */
+    private fun findOutputName(key: String): String? {
+        for (name in OUTPUT_CANDIDATES) {
+            val shape = runCatching {
+                interpreter.getOutputTensorFromSignature(name, key).shape()
+            }.getOrNull() ?: continue
+            if (shape.size >= 3) return name
+        }
+        return null
     }
 
     override fun close() {
-        runCatching { session.close() }
+        runCatching { interpreter.close() }
+        floatBuffers.clear()
+        widthBuffers.clear()
+        scratch.clear()
+        logits.clear()
+        lastWidths.clear()
+    }
+
+    companion object {
+        val BUCKETS = intArrayOf(256, 512, 1024, 2048, 4096)
+
+        /** Lines wider than this at 64 px height are cut, like the reference. */
+        const val MAX_LINE_WIDTH = 4096
+        private const val MAX_FRAMES = 4096
+        private val OUTPUT_CANDIDATES = listOf(
+            "output_0",
+            "output",
+            "log_probs",
+            "logprobs",
+            "log_probabilities",
+            "Identity",
+        )
+
+        fun bucketFor(width: Int): Int = BUCKETS.firstOrNull { width <= it } ?: MAX_LINE_WIDTH
     }
 }
 
@@ -368,7 +378,6 @@ class MicroscopyProcessor(
         isActive: () -> Boolean = { true },
     ): Outcome {
         val canvas = detectorCanvas(bitmap, MAX_DETECTOR_SIDE)
-        val outcomes = ArrayList<Outcome>(detectors.size)
         var bestScore = -1.0
         var best: Outcome? = null
         detectors.forEachIndexed { index, detector ->
@@ -410,7 +419,6 @@ class MicroscopyProcessor(
             val score = pageLines.filter { it.confidence >= 0.8f }
                 .sumOf { it.text.length.toDouble() * it.confidence }
             val outcome = Outcome(text, pageLines.size, confidence, index)
-            outcomes.add(outcome)
             if (score > bestScore) {
                 bestScore = score
                 best = outcome

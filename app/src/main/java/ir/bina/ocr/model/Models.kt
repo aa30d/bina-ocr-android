@@ -87,9 +87,9 @@ enum class RoleChoice(val label: String, val labelFa: String) {
  * Rizeh is a line reader only: this app finds the lines itself and sends each
  * crop to one of five specialised LiteRT readers.
  *
- * Microscopy is a whole-page OCR on ONNX Runtime: two line detectors plus one
- * CTC reader, so it copes with mixed layouts and tables that defeat a plain
- * projection profile.
+ * Microscopy is a whole-page OCR on LiteRT: two detectors with a dynamic page
+ * size plus one CTC reader, so it copes with mixed layouts and tables that
+ * defeat a plain projection profile.
  */
 enum class ModelFamily(val label: String, val labelFa: String, val blurb: String, val blurbFa: String) {
     RIZEH(
@@ -101,8 +101,8 @@ enum class ModelFamily(val label: String, val labelFa: String, val blurb: String
     MICROSCOPY(
         label = "Microscopy",
         labelFa = "میکروسکوپی",
-        blurb = "ONNX detector + reader. Slower, but handles mixed layouts and tables.",
-        blurbFa = "آشکارساز و خوانشگر ONNX. کندتر، اما از چیدمان‌های ترکیبی و جدول‌ها بهتر می‌خواند.",
+        blurb = "LiteRT detectors + reader. Slower, but handles mixed layouts and tables.",
+        blurbFa = "آشکارساز و خوانشگر LiteRT. کندتر، اما از چیدمان‌های ترکیبی و جدول‌ها بهتر می‌خواند.",
     ),
 }
 
@@ -111,12 +111,6 @@ enum class DetectorChoice(val label: String, val labelFa: String) {
     AUTO("Auto", "خودکار"),
     MAIN("Handwriting", "دست‌نویس"),
     PRINT("Printed", "چاپی"),
-}
-
-/** Microscopy ships a full-precision reader and an int8 one. */
-enum class ReaderPrecision(val label: String, val labelFa: String) {
-    FP32("Full precision", "کامل"),
-    INT8("int8", "int8"),
 }
 
 enum class ThresholdMode(val label: String, val labelFa: String) {
@@ -146,7 +140,6 @@ data class OcrOptions(
     val family: ModelFamily = ModelFamily.RIZEH,
     val role: RoleChoice = RoleChoice.AUTO,
     val detector: DetectorChoice = DetectorChoice.AUTO,
-    val precision: ReaderPrecision = ReaderPrecision.FP32,
     val autoDeskew: Boolean = true,
     val threshold: ThresholdMode = ThresholdMode.SAUVOLA,
     val threads: Int = 2,

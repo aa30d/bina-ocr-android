@@ -2,11 +2,10 @@ package ir.bina.ocr.data
 
 import ir.bina.ocr.model.DetectorChoice
 import ir.bina.ocr.model.ModelFamily
-import ir.bina.ocr.model.ReaderPrecision
 import ir.bina.ocr.model.ReaderRole
 
 /**
- * One file the app can install: a vocabulary, a LiteRT reader or an ONNX model.
+ * One file the app can install: a vocabulary, a Rizeh reader or a Microscopy model.
  *
  * Every asset knows exactly where it comes from (repository + pinned revision),
  * how big it must be and — for the model weights — its SHA-256, so a download or
@@ -40,8 +39,8 @@ object ModelAssets {
 
     const val RIZEH_REPO = "Reza2kn/Bina-0.4-Rizeh-LiteRT-INT4"
     const val RIZEH_REVISION = "00d4fa4ab79d479186a43c37631138fb4a430ea4"
-    const val MICROSCOPY_REPO = "Reza2kn/Bina-0.4-Microscopy"
-    const val MICROSCOPY_REVISION = "af1c77607bf5fc779628e66cb7ace4dc3889fdd1"
+    const val MICROSCOPY_REPO = "Reza2kn/Bina-0.4-Microscopy-LiteRT"
+    const val MICROSCOPY_REVISION = "fb36fdf974ca85bb9892927a2c99f5b6cc7368de"
 
     const val VOCAB_KEY = "vocab"
     const val RIZEH_READER_BYTES = 21_037_104L
@@ -53,8 +52,8 @@ object ModelAssets {
         family = null,
         title = "Bina vocabulary",
         titleFa = "واژگان بینا",
-        detail = "1,617 CTC symbols, shared by Rizeh and Microscopy.",
-        detailFa = "۱۶۱۷ نماد CTC، مشترک بین Rizeh و Microscopy.",
+        detail = "The CTC symbol table, shared by Rizeh and Microscopy.",
+        detailFa = "جدول نمادهای CTC، مشترک بین Rizeh و Microscopy.",
         path = "vocab.json",
         bytes = VOCAB_BYTES,
         sha256 = null,
@@ -81,31 +80,16 @@ object ModelAssets {
     val microReader = ModelAsset(
         key = "microscopy.reader",
         family = ModelFamily.MICROSCOPY,
-        title = "Reader (full precision)",
-        titleFa = "خوانشگر (کامل)",
-        detail = "The reference 8.1M CTC reader.",
-        detailFa = "خوانشگر مرجع ۸.۱ میلیون پارامتری.",
-        path = "microscopy/reader.onnx",
-        bytes = 32_591_463L,
-        sha256 = "59033bc388a3b02387dc23593b62bc8af0eef0e5076d309ae2ffb53381e3a512",
+        title = "Reader",
+        titleFa = "خوانشگر",
+        detail = "LiteRT CTC reader with the width buckets w256\u2026w4096.",
+        detailFa = "خوانشگر CTC لایت‌آر‌تی با بازه‌های عرض w256 تا w4096.",
+        path = "microscopy/reader.tflite",
+        bytes = 33_130_352L,
+        sha256 = "ea7a64aee1beb77a050bd877e74c3d61a7b8dc255c6b74914e03eb70eaec65bb",
         repo = MICROSCOPY_REPO,
         revision = MICROSCOPY_REVISION,
-        repoPath = "reader.onnx",
-    )
-
-    val microReaderInt8 = ModelAsset(
-        key = "microscopy.reader.int8",
-        family = ModelFamily.MICROSCOPY,
-        title = "Reader (int8)",
-        titleFa = "خوانشگر (int8)",
-        detail = "Quantised reader, about 1.5x faster.",
-        detailFa = "خوانشگر فشرده، حدود ۱.۵ برابر سریع‌تر.",
-        path = "microscopy/reader.int8.onnx",
-        bytes = 8_912_732L,
-        sha256 = "6f63a4f371541961c46afe32a7887ff73d173458187eca2971bfd80a06c308e2",
-        repo = MICROSCOPY_REPO,
-        revision = MICROSCOPY_REVISION,
-        repoPath = "reader.int8.onnx",
+        repoPath = "reader.tflite",
     )
 
     val microDetMain = ModelAsset(
@@ -113,14 +97,14 @@ object ModelAssets {
         family = ModelFamily.MICROSCOPY,
         title = "Handwriting detector",
         titleFa = "آشکارساز دست‌نویس",
-        detail = "0.71M line detector, the main branch.",
-        detailFa = "آشکارساز خط ۰.۷۱ میلیون پارامتری، شاخه اصلی.",
-        path = "microscopy/det_main.onnx",
-        bytes = 2_858_861L,
-        sha256 = "19834986995b2445d4242b4ddf691568fd9c62f23ad639310f460f8f839122b4",
+        detail = "Dynamic-size detector for handwriting and mixed pages.",
+        detailFa = "آشکارساز با اندازه پویا برای دست‌نویس و صفحه‌های ترکیبی.",
+        path = "microscopy/det_main.tflite",
+        bytes = 3_271_484L,
+        sha256 = "ad1ce2418829495d79a577f23811a8159a7e6f0f51e5a691985df26f209d6a6b",
         repo = MICROSCOPY_REPO,
         revision = MICROSCOPY_REVISION,
-        repoPath = "det_main.onnx",
+        repoPath = "det_main.tflite",
     )
 
     val microDetPrint = ModelAsset(
@@ -128,23 +112,23 @@ object ModelAssets {
         family = ModelFamily.MICROSCOPY,
         title = "Printed detector",
         titleFa = "آشکارساز چاپی",
-        detail = "0.71M line detector tuned for print.",
-        detailFa = "آشکارساز خط با تنظیم برای متن چاپی.",
-        path = "microscopy/det_print.onnx",
-        bytes = 2_858_861L,
-        sha256 = "fe5aa44fa6092c79ee165a1f3fc741bb27e2c5f2d935cf099f0591a86a5b7ee8",
+        detail = "Dynamic-size detector tuned for print and tables.",
+        detailFa = "آشکارساز با اندازه پویا با تنظیم برای متن چاپی و جدول‌ها.",
+        path = "microscopy/det_print.tflite",
+        bytes = 3_272_196L,
+        sha256 = "bf30cd755b282b60770ea67cc6afc405a7650b91c7295f88b37818d2c57def0f",
         repo = MICROSCOPY_REPO,
         revision = MICROSCOPY_REVISION,
-        repoPath = "det_print.onnx",
+        repoPath = "det_print.tflite",
     )
 
     val all: List<ModelAsset> =
         listOf(vocab) + ReaderRole.entries.map(::rizeh) +
-            listOf(microReader, microReaderInt8, microDetMain, microDetPrint)
+            listOf(microReader, microDetMain, microDetPrint)
 
     val rizehReaders: List<ModelAsset> = ReaderRole.entries.map(::rizeh)
 
-    val microscopy: List<ModelAsset> = listOf(microReader, microReaderInt8, microDetMain, microDetPrint)
+    val microscopy: List<ModelAsset> = listOf(microReader, microDetMain, microDetPrint)
 
     fun byKey(key: String): ModelAsset? = all.firstOrNull { it.key == key }
 
@@ -157,10 +141,6 @@ object ModelAssets {
         return sameSize.firstOrNull { it.fileName.equals(name, ignoreCase = true) }
     }
 
-    /** The reader asset a [ReaderPrecision] maps to. */
-    fun microReader(precision: ReaderPrecision): ModelAsset =
-        if (precision == ReaderPrecision.INT8) microReaderInt8 else microReader
-
     /** Detectors Microscopy needs for the chosen branch. */
     fun microDetectors(choice: DetectorChoice): List<ModelAsset> = when (choice) {
         DetectorChoice.AUTO -> listOf(microDetMain, microDetPrint)
@@ -172,16 +152,15 @@ object ModelAssets {
     fun required(
         family: ModelFamily,
         role: ReaderRole,
-        precision: ReaderPrecision,
         detector: DetectorChoice,
     ): List<ModelAsset> = listOf(vocab) + when (family) {
         ModelFamily.RIZEH -> listOf(rizeh(role))
-        ModelFamily.MICROSCOPY -> listOf(microReader(precision)) + microDetectors(detector)
+        ModelFamily.MICROSCOPY -> listOf(microReader) + microDetectors(detector)
     }
 
     /** What "install this family" downloads, for the home screen button. */
-    fun setup(family: ModelFamily, precision: ReaderPrecision): List<ModelAsset> = listOf(vocab) + when (family) {
+    fun setup(family: ModelFamily): List<ModelAsset> = listOf(vocab) + when (family) {
         ModelFamily.RIZEH -> listOf(rizeh(ReaderRole.BODY))
-        ModelFamily.MICROSCOPY -> listOf(microReader(precision), microDetMain, microDetPrint)
+        ModelFamily.MICROSCOPY -> listOf(microReader, microDetMain, microDetPrint)
     }
 }

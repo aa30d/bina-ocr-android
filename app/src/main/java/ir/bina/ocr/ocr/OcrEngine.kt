@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
  * Orchestrates a whole run: pages in, page texts out.
  *
  * Two backends live behind the same loop: Rizeh (LiteRT line readers, opened per
- * role) and Microscopy (ONNX detectors + reader). Both are opened lazily on the
+ * role) and Microscopy (LiteRT detectors + reader). Both are opened lazily on the
  * first page that needs them and closed when the run ends.
  */
 class OcrEngine(
@@ -119,7 +119,7 @@ class OcrEngine(
 
                         ModelFamily.MICROSCOPY -> {
                             val reader = microReader ?: MicroscopyReader(
-                                modelFile = models.file(ModelAssets.microReader(options.precision)),
+                                modelFile = models.file(ModelAssets.microReader),
                                 alphabet = alphabet,
                                 threads = options.threads,
                             ).also { microReader = it }

@@ -88,8 +88,8 @@ class ModelStore(context: Context) {
      *
      * The file is hashed while it is copied; a known SHA-256 (or, failing that,
      * an exact size plus the matching file name) decides which slot it belongs
-     * to, so a side-loaded `reader.onnx`, `det_print.onnx`, `vocab.json` or any
-     * Rizeh `.tflite` lands in the right place without asking.
+     * to, so a side-loaded `reader.tflite`, `det_print.tflite`, `vocab.json` or any
+     * Rizeh reader lands in the right place without asking.
      */
     suspend fun importModel(uri: Uri, displayName: String): Result<ImportedModel> = withContext(Dispatchers.IO) {
         val temp = File(modelsDir, "import-${System.currentTimeMillis()}.tmp")

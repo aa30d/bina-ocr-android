@@ -102,13 +102,10 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
-    // LiteRT runtime (formerly TensorFlow Lite). The Rizeh readers are INT4
-    // LiteRT flatbuffers with five width signatures; the legacy Interpreter API
-    // is the CPU/XNNPACK path that is still shipped in the 2.x runtime.
+    // LiteRT runtime (formerly TensorFlow Lite). Both model families are LiteRT
+    // flatbuffers: the Rizeh readers carry five width signatures, and the
+    // Microscopy detectors have a dynamic input size that is resized per page.
     implementation("com.google.ai.edge.litert:litert:2.4.1")
-
-    // ONNX Runtime, used by the Bina 0.4 Microscopy detectors and reader.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 
     testImplementation("junit:junit:4.13.2")
 

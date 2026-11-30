@@ -10,15 +10,6 @@
 -keep class com.google.ai.edge.litert.** { *; }
 -dontwarn org.tensorflow.lite.**
 
-# ONNX Runtime: the Java API loads its native library and reads the ORT format
-# through reflection/JNI, and the backend lives in a separate .so.
--keep class ai.onnxruntime.** { *; }
--keep class com.sun.jna.** { *; }
--dontwarn ai.onnxruntime.**
--dontwarn com.sun.jna.**
--dontwarn org.slf4j.**
--dontwarn org.apache.commons.logging.**
-
 # Keep the app's model-facing classes; they are cheap and avoiding surprises
 # around signature lookup is worth a few KB.
 -keep class ir.bina.ocr.ocr.BinaRecognizer { *; }

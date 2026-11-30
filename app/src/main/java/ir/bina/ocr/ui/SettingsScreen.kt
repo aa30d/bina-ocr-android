@@ -342,7 +342,7 @@ fun SettingsScreen(vm: MainViewModel) {
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(tr("Download every model (≈ 160 MB)", "دانلود همه مدل‌ها (حدود ۱۶۰ مگابایت)"))
+                        Text(tr("Download every model (≈ 145 MB)", "دانلود همه مدل‌ها (حدود ۱۴۵ مگابایت)"))
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -368,7 +368,7 @@ fun SettingsScreen(vm: MainViewModel) {
                         stateOf = stateOf,
                     )
                     ModelGroup(
-                        title = tr("Microscopy · ONNX page OCR", "Microscopy · OCR صفحه با ONNX"),
+                        title = tr("Microscopy · LiteRT page OCR", "Microscopy · OCR صفحه با LiteRT"),
                         assets = ModelAssets.microscopy,
                         vm = vm,
                         stateOf = stateOf,
@@ -400,11 +400,11 @@ fun SettingsScreen(vm: MainViewModel) {
                 Column {
                     Text(
                         tr(
-                            "Rizeh (line readers, LiteRT INT4) and Microscopy (ONNX detector + reader) are by " +
+                            "Rizeh (line readers, LiteRT INT4) and Microscopy (LiteRT detector + reader) are by " +
                                 "Reza2kn and released under CC BY-NC 4.0. Microscopy is a fine-tune of " +
                                 "llamaindex/OCRia-nano-1; the detector components of the original Bina pipeline " +
                                 "derive from Surya.",
-                            "مدل Rizeh (خوانشگرهای خط، LiteRT INT4) و Microscopy (آشکارساز و خوانشگر ONNX) " +
+                            "مدل Rizeh (خوانشگرهای خط، LiteRT INT4) و Microscopy (آشکارساز و خوانشگر LiteRT) " +
                                 "ساخته Reza2kn و با مجوز CC BY-NC 4.0 منتشر شده‌اند. Microscopy تنظیم دقیق " +
                                 "llamaindex/OCRia-nano-1 است و بخش آشکارساز خط لوله اصلی Bina از Surya گرفته شده است.",
                         ),

@@ -271,7 +271,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pages.map { ModelAssets.rizeh(options.role.resolve(it)) }.distinct()
             }
             ModelFamily.MICROSCOPY ->
-                listOf(ModelAssets.microReader(options.precision)) + ModelAssets.microDetectors(options.detector)
+                listOf(ModelAssets.microReader) + ModelAssets.microDetectors(options.detector)
         }
         return listOf(ModelAssets.vocab) + readers
     }
@@ -290,7 +290,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun installFamily(family: ModelFamily) {
         viewModelScope.launch {
             downloadMutex.withLock {
-                for (asset in ModelAssets.setup(family, options.precision)) {
+                for (asset in ModelAssets.setup(family)) {
                     if (models.isInstalled(asset)) continue
                     if (!downloadAssetLocked(asset)) return@withLock
                 }
@@ -350,7 +350,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * "Load model from storage": every picked file is hashed and matched against
-     * the catalogue, so `.tflite` readers, ONNX models and `vocab.json` all land
+     * the catalogue, so `.tflite` readers, Microscopy detectors and `vocab.json` land
      * in the right slot without the user choosing one.
      */
     fun loadModelsFromStorage(uris: List<Uri>) {
