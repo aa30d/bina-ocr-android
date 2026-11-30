@@ -6,6 +6,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Optional release signing. Export these four variables (locally or in CI) and
+// `assembleRelease` produces a signed, installable APK. Without them the release
+// APK stays unsigned, like a stock Android Studio project.
+val releaseKeystorePath: String? = System.getenv("BINA_KEYSTORE_PATH")
+val releaseStorePassword: String? = System.getenv("BINA_KEYSTORE_PASSWORD")
+val releaseKeyAlias: String? = System.getenv("BINA_KEY_ALIAS")
+val releaseKeyPassword: String? = System.getenv("BINA_KEY_PASSWORD")
+val hasReleaseSigning = listOf(releaseKeystorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+    .none { it.isNullOrBlank() }
+
 android {
     namespace = "ir.bina.ocr"
     compileSdk = 36
@@ -16,6 +26,17 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -29,6 +50,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

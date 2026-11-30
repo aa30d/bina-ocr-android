@@ -1,5 +1,7 @@
 # Bina OCR (Android)
 
+[![Android CI](https://github.com/aa30d/bina-ocr-android/actions/workflows/android.yml/badge.svg)](https://github.com/aa30d/bina-ocr-android/actions/workflows/android.yml)
+
 On-device OCR for images and PDFs with the **[Bina 0.4 Rizeh LiteRT-INT4](https://huggingface.co/Reza2kn/Bina-0.4-Rizeh-LiteRT-INT4)**
 line readers — a small, single-activity Compose app with a Material 3 Expressive
 look: pick many images at once (or a PDF), read every page, edit the recognised
@@ -58,6 +60,22 @@ internet connection for the first Gradle sync.
 > been run on a physical device inside the authoring environment — the first
 > build and first model load are worth doing in Android Studio with logcat open.
 > If the runtime rejects an input, see *Troubleshooting* below.
+
+### Continuous integration
+
+`.github/workflows/android.yml` runs on every push and pull request:
+
+| Job | What it does | Artifacts |
+|---|---|---|
+| *Unit tests (JVM)* | `:app:testDebugUnitTest` | `bina-ocr-unit-test-report` |
+| *Build APKs* | `:app:assembleDebug` + `:app:assembleRelease` | `bina-ocr-debug-apk`, `bina-ocr-release-apk`, `bina-ocr-release-mapping` |
+
+The debug and release APKs are uploaded as two separate artifacts on every run
+(also downloadable from the *Actions* tab of a pull request). CI signs the
+release APK with a throwaway keystore so the artifact is installable; for a real
+release, export `BINA_KEYSTORE_PATH`, `BINA_KEYSTORE_PASSWORD`, `BINA_KEY_ALIAS`
+and `BINA_KEY_PASSWORD` and `assembleRelease` signs with that key instead. Without
+those variables the release APK is simply unsigned.
 
 ### Unit tests
 
